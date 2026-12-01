@@ -44,8 +44,11 @@ async def chat_websocket(
 ) -> None:
     state: AppState = websocket.app.state.devassist
 
-    # Reject unknown/malformed sessions before accepting the connection.
+    # Reject unknown/malformed sessions with the documented close code 4404.
+    # (Accept-then-close: a pre-accept close surfaces as an opaque HTTP 403 and
+    # browsers could never observe the reason code.)
     if not state.session_service.exists(session_id):
+        await websocket.accept()
         await websocket.close(code=WS_UNKNOWN_SESSION_CODE, reason="Unknown session")
         return
     session = state.session_service.get(str(session_id))
