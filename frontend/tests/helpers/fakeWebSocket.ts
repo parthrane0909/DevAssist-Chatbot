@@ -49,9 +49,9 @@ export class FakeWebSocket {
     this.onmessage?.({ data: JSON.stringify(payload) } as MessageEvent<string>)
   }
 
-  simulateClose(): void {
+  simulateClose(code = 1006): void {
     this.readyState = FakeWebSocket.CLOSED
-    this.onclose?.({ code: 1006 } as CloseEvent)
+    this.onclose?.({ code } as CloseEvent)
   }
 
   simulateError(): void {

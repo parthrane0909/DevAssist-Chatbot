@@ -40,10 +40,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T
 }
 
-export function apiBaseUrl(): string {
-  return API_BASE
-}
-
 export async function createSession(): Promise<SessionResponse> {
   return request<SessionResponse>('/sessions', { method: 'POST' })
 }
@@ -60,12 +56,6 @@ export async function deleteDocument(documentId: string, sessionId: string): Pro
     `/documents/${encodeURIComponent(documentId)}?session_id=${encodeURIComponent(sessionId)}`,
     { method: 'DELETE' },
   )
-}
-
-export async function deleteSession(sessionId: string): Promise<void> {
-  await request<{ status: string }>(`/sessions/${encodeURIComponent(sessionId)}`, {
-    method: 'DELETE',
-  })
 }
 
 /** WebSocket endpoint for the given session (`ws://…/ws/chat?session_id=…`). */

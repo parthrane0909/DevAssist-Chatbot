@@ -89,11 +89,11 @@ frontend/src/
 │   └── ChatInput.vue       # textarea, send button, disabled state
 ├── composables/
 │   ├── useSession.ts       # session bootstrap (POST /sessions)
-│   ├── useDocuments.ts     # upload + list + delete
-│   └── useChatSocket.ts    # WebSocket state machine
+│   └── useDocuments.ts     # upload + list + delete
 ├── services/
 │   ├── api.ts              # typed fetch wrapper (base URL from env)
-│   └── markdown.ts         # markdown-it config, hljs, DOMPurify
+│   ├── markdown.ts         # markdown-it config, hljs, DOMPurify
+│   └── chatSocket.ts       # WebSocket state machine
 ├── stores/
 │   └── chatStore.ts        # Pinia: session, messages, generation flag, docs
 └── types/index.ts          # shared TS types (mirrors backend schemas)

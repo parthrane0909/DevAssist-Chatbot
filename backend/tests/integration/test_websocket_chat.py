@@ -72,6 +72,9 @@ def test_oversized_message_yields_error_event(client: TestClient, session_id: st
         websocket.send_text(json.dumps({"message": "x" * 5000}))
         event = websocket.receive_json()
     assert event["status"] == "error"
+    # C7 (FR-73): a valid-JSON but over-long message gets a specific,
+    # informative message — not the misleading "Invalid message format" hint.
+    assert event["message"] == "Message is too long. The maximum length is 4000 characters."
 
 
 def test_unknown_session_is_rejected_with_4404(client: TestClient):
@@ -108,6 +111,58 @@ def test_connection_stays_open_and_reusable(client: TestClient, session_id: str)
                     break
             assert statuses[0] == "started"
             assert statuses[-1] == "done"
+
+
+def test_session_deleted_mid_connection_yields_terminal_error(client: TestClient):
+    """Audit regression C2 (FR-63): a session deleted while the socket is open
+    must produce a terminal `error` event, not a raw close (1011) with no event."""
+    session = client.post("/sessions").json()["session_id"]
+    with client.websocket_connect(f"/ws/chat?session_id={session}") as websocket:
+        assert client.delete(f"/sessions/{session}").status_code == 200
+        websocket.send_text(json.dumps({"message": "still there?"}))
+        event = websocket.receive_json()
+        while event.get("status") not in ("done", "error"):
+            event = websocket.receive_json()
+    assert event["status"] == "error"
+    assert "session" in event["message"].lower()
+
+
+class TestOriginPolicy:
+    """Audit regression C3 (NFR-01): CORS does not cover WebSocket upgrades,
+    so the allowed-origins policy is enforced on the WS handshake too."""
+
+    def test_disallowed_origin_is_rejected_with_4403(self, client: TestClient, session_id: str):
+        with pytest.raises(WebSocketDisconnect) as exc:
+            with client.websocket_connect(
+                f"/ws/chat?session_id={session_id}",
+                headers={"Origin": "https://evil.example"},
+            ) as websocket:
+                websocket.receive_json()
+        assert exc.value.code == 4403
+
+    def test_allowed_origin_connects_and_chats(self, client: TestClient, session_id: str):
+        with client.websocket_connect(
+            f"/ws/chat?session_id={session_id}",
+            headers={"Origin": "http://localhost:5173"},
+        ) as websocket:
+            websocket.send_text(json.dumps({"message": "hello"}))
+            statuses = []
+            while True:
+                event = websocket.receive_json()
+                statuses.append(event.get("status"))
+                if event.get("status") in ("done", "error"):
+                    break
+        assert statuses[0] == "started" and statuses[-1] == "done"
+
+    def test_missing_origin_is_allowed_for_non_browser_clients(
+        self, client: TestClient, session_id: str
+    ):
+        # Browsers always send Origin; scripts/tests often omit it. No Origin
+        # header must not be treated as an attack.
+        with client.websocket_connect(f"/ws/chat?session_id={session_id}") as websocket:
+            websocket.send_text(json.dumps({"message": "hello"}))
+            event = websocket.receive_json()
+        assert event == {"status": "started"}
 
 
 class TestRateLimit:

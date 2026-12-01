@@ -10,7 +10,6 @@ vi.mock('../src/services/chatSocket', () => ({
   sendChatMessage: sendMock,
   connect: vi.fn(),
   disconnect: vi.fn(),
-  socketState: vi.fn(() => 3),
   resetSocketForTests: vi.fn(),
 }))
 

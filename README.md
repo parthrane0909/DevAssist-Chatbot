@@ -64,7 +64,7 @@ The frontend talks to `http://localhost:8000` by default
 | `CHUNK_SIZE` / `CHUNK_OVERLAP` | `500` / `50` | Characters, per spec. |
 | `TOP_K` | `3` | Retrieved chunks per question. |
 | `MAX_RAG_CONTEXT_TOKENS` | `3900` | RAG context budget in the system prompt. |
-| `ALLOWED_ORIGINS` | `http://localhost:5173` | Comma-separated CORS origins. |
+| `ALLOWED_ORIGINS` | `http://localhost:5173` | Comma-separated origins; enforced for HTTP CORS **and** the WebSocket handshake. |
 
 Secrets live only in `backend/.env` (git-ignored). The frontend
 `.env.example` contains no secrets by design.
@@ -144,7 +144,10 @@ Connect: `ws://localhost:8000/ws/chat?session_id=<UUID>`
 
 - An unknown/foreign session is rejected with close code **4404** (accepted,
   then closed, so browsers observe the code).
-- Malformed payloads produce an `error` event, then the connection closes.
+- A disallowed `Origin` header is rejected with close code **4403** (accepted,
+  then closed); a missing `Origin` (non-browser client) is allowed.
+- Malformed or over-long payloads produce an `error` event; the connection
+  stays open, and every accepted request reaches a terminal `done` or `error`.
 - When the LLM provider reports a rate limit, the error event carries exactly:
   `Traffic is high. Please wait 10 seconds before asking again.`
   (The backend makes at most one bounded retry when the provider supplies a

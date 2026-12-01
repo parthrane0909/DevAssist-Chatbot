@@ -275,7 +275,7 @@ APP_ENV=development
 | FR-38 | 3,900-token RAG budget | DOCUMENTED | `token_utils.py`, `prompt_service.py` |
 | FR-40–42 | Prompt structure, untrusted context, policy tests | DOCUMENTED/RECOMMENDED | `prompt_service.py` + tests |
 | FR-50–53 | Groq, mock provider, streaming abstraction | DOCUMENTED/RECOMMENDED | `llm_service.py` + providers |
-| FR-60–64 | WebSocket protocol & lifecycle | DOCUMENTED | `websocket/chat.py`, `useChatSocket.ts` |
+| FR-60–64 | WebSocket protocol & lifecycle | DOCUMENTED | `websocket/chat.py`, `services/chatSocket.ts` |
 | FR-70–74 | Rate limits & error handling | DOCUMENTED | `llm_service.py`, `chat.py`, `ChatWindow` error UI |
 | FR-80–84 | Sessions, entities, lifecycle, health | DOCUMENTED/RECOMMENDED | `session_service.py`, repos, `/health` |
 | NFR-01…08 | Non-functional set | DOCUMENTED | cross-cutting (see §D) |

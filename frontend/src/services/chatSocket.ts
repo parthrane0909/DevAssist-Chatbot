@@ -9,7 +9,13 @@
  * Safety rules:
  *  - never re-send an in-flight message after reconnecting (no duplicates)
  *  - always clear the generating flag on close/error (no stuck UI)
- *  - bounded reconnect attempts (3) with increasing delay
+ *  - bounded reconnect attempts (3) with increasing delay; the budget resets
+ *    only when a real server event arrives (proof the session is alive) —
+ *    never on a bare `open`, because the server accepts the handshake before
+ *    validating the session (accept-then-close) and resetting there would
+ *    loop forever against a dead session
+ *  - close codes 4403/4404 are fatal (retrying cannot succeed): surface an
+ *    actionable error instead of reconnecting
  */
 
 import { useChatStore } from '../stores/chatStore'
@@ -17,6 +23,10 @@ import type { ServerEvent } from '../types'
 import { websocketUrl } from './api'
 
 const MAX_RECONNECT_ATTEMPTS = 3
+/** Server rejected the Origin during the WS handshake (NFR-01). */
+const WS_ORIGIN_REJECTED = 4403
+/** Server no longer knows the session (restart / deleted session). */
+const WS_UNKNOWN_SESSION = 4404
 
 let socket: WebSocket | null = null
 let manuallyClosed = false
@@ -49,7 +59,10 @@ export function connect(sessionId: string): void {
 
   socket.onopen = () => {
     chat.connection = 'open'
-    reconnectAttempts = 0
+    // Deliberately no `reconnectAttempts = 0` here: the server accepts the
+    // handshake before it validates the session, so a reset on open would
+    // re-arm the budget on every accept-then-close and loop forever. The
+    // budget resets in handleServerEvent once a real event arrives.
   }
 
   socket.onmessage = (event: MessageEvent<string>) => {
@@ -60,7 +73,7 @@ export function connect(sessionId: string): void {
     chat.connection = 'error'
   }
 
-  socket.onclose = () => {
+  socket.onclose = (event: CloseEvent) => {
     socket = null
     const wasGenerating = chat.generating
     if (chat.connection !== 'error') {
@@ -75,6 +88,18 @@ export function connect(sessionId: string): void {
         pendingMessageId = null
       }
       chat.setError('The connection was lost while generating a response.')
+    }
+
+    // Fatal application close codes: the server rejected us (bad origin) or
+    // no longer knows the session (backend restart / deleted session).
+    // Reconnecting can never succeed — tell the user what to do instead.
+    if (event.code === WS_ORIGIN_REJECTED || event.code === WS_UNKNOWN_SESSION) {
+      chat.setError(
+        event.code === WS_UNKNOWN_SESSION
+          ? 'Your session is no longer available. Refresh the page to start a new session.'
+          : 'Connection refused: this page is not allowed by the server. Check ALLOWED_ORIGINS and reload.',
+      )
+      return
     }
 
     // Reconnect only when safe (idle) and necessary (not user-initiated).
@@ -95,6 +120,10 @@ function handleServerEvent(raw: string): void {
     chat.setError('Received an invalid response from the server.')
     return
   }
+
+  // Any parseable server event proves the session and server are alive —
+  // this is the only place the reconnect budget resets (see header comment).
+  reconnectAttempts = 0
 
   switch (payload.status) {
     case 'started':
@@ -167,11 +196,6 @@ export function disconnect(): void {
     socket.close()
     socket = null
   }
-}
-
-/** Current socket state (used by tests and diagnostics). */
-export function socketState(): number {
-  return socket ? socket.readyState : WebSocket.CLOSED
 }
 
 /** Reset module-level state — test helper, never used by the UI. */

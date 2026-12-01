@@ -38,7 +38,8 @@ class ConfigurationError(DevAssistError):
 
 
 class InvalidSessionError(DevAssistError):
-    status_code = 422
+    # FR-20: "invalid/unknown session (404)" — both cases map to 404.
+    status_code = 404
     code = "invalid_session_id"
     default_message = "The provided session_id is not a valid UUID."
 

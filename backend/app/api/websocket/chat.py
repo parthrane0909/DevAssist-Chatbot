@@ -32,7 +32,9 @@ from app.services.retrieval_service import RetrievedChunk
 router = APIRouter()
 
 WS_UNKNOWN_SESSION_CODE = 4404
+WS_FORBIDDEN_ORIGIN_CODE = 4403
 INVALID_MESSAGE_HINT = 'Invalid message format. Expected JSON: {"message": "your question"}'
+MESSAGE_TOO_LONG_HINT = "Message is too long. The maximum length is 4000 characters."
 
 logger = logging.getLogger("devassist.websocket")
 
@@ -43,6 +45,17 @@ async def chat_websocket(
     session_id: str | None = Query(default=None),
 ) -> None:
     state: AppState = websocket.app.state.devassist
+
+    # Origin restriction (NFR-01): CORS does not cover WebSocket upgrades, so
+    # the allowed-origins policy is enforced here as well. A missing Origin
+    # header means a non-browser client (tests, scripts) and is allowed; a
+    # browser always sends Origin. Rejection uses accept-then-close so the
+    # reason code is observable (same rationale as 4404 below).
+    origin = websocket.headers.get("origin")
+    if origin and origin not in state.settings.allowed_origins_list:
+        await websocket.accept()
+        await websocket.close(code=WS_FORBIDDEN_ORIGIN_CODE, reason="Origin not allowed")
+        return
 
     # Reject unknown/malformed sessions with the documented close code 4404.
     # (Accept-then-close: a pre-accept close surfaces as an opaque HTTP 403 and
@@ -75,22 +88,37 @@ async def chat_websocket(
 async def _handle_message(
     websocket: WebSocket, state: AppState, session_id: str, raw: str
 ) -> None:
-    """Run one full generation cycle (context → prompt → stream → terminal)."""
+    """Run one full generation cycle (context → prompt → stream → terminal).
+
+    Everything after payload validation runs inside one guard so that *any*
+    request which keeps its connection open reaches a terminal ``error`` or
+    ``done`` event (FR-63) — including the case where the session was deleted
+    while this connection was open.
+    """
     try:
         payload = ChatMessageIn.model_validate_json(raw)
-    except (ValidationError, ValueError):
+    except ValidationError as exc:
+        if any(err.get("type") == "string_too_long" for err in exc.errors()):
+            await _send(websocket, error_event(MESSAGE_TOO_LONG_HINT))
+        else:
+            await _send(websocket, error_event(INVALID_MESSAGE_HINT))
+        return
+    except ValueError:
         await _send(websocket, error_event(INVALID_MESSAGE_HINT))
         return
 
     question = payload.message
-    state.session_service.add_message(session_id, "user", question)
-    await _send(websocket, started_event())
-
-    chunks = await _retrieve_context(state, session_id, question)
-    messages = state.build_prompt(question, chunks)
-
     generated: list[str] = []
     try:
+        # Session bookkeeping first: if the session disappeared mid-connection
+        # this raises a typed DevAssistError, caught below, and the client
+        # receives a terminal error event instead of a raw connection close.
+        state.session_service.add_message(session_id, "user", question)
+        await _send(websocket, started_event())
+
+        chunks = await _retrieve_context(state, session_id, question)
+        messages = state.build_prompt(question, chunks)
+
         async for token in state.llm_service.stream(messages):
             generated.append(token)
             await _send(websocket, token_event(token))

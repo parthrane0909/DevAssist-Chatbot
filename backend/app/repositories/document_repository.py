@@ -44,14 +44,8 @@ class DocumentRepository:
     def has_documents(self, session_id: str) -> bool:
         return bool(self._documents.get(session_id))
 
-    def list_documents(self, session_id: str) -> list[Document]:
-        return list(self._documents.get(session_id, {}).values())
-
     def get_document(self, session_id: str, document_id: str) -> Document | None:
         return self._documents.get(session_id, {}).get(document_id)
-
-    def get_chunks(self, session_id: str, document_id: str) -> list[Chunk]:
-        return list(self._chunks.get(session_id, {}).get(document_id, []))
 
     def get_chunk(self, session_id: str, chunk_id: str) -> Chunk | None:
         return self._chunks_by_id.get(session_id, {}).get(chunk_id)

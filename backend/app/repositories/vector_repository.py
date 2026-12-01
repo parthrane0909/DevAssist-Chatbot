@@ -39,7 +39,12 @@ class VectorRepository:
 
     def __init__(self) -> None:
         self._sessions: dict[str, SessionIndex] = {}
-        self._lock = threading.Lock()
+        # Reentrant: reads are taken under the same lock as writes so a
+        # concurrent upload (add/remove in a worker thread) can never mutate a
+        # FAISS index while another worker thread is searching it (faiss
+        # releases the GIL inside native code). RLock keeps internal read
+        # helpers (count ← has_session) composable without deadlocking.
+        self._lock = threading.RLock()
 
     # --- writes -----------------------------------------------------------
     def add(self, session_id: str, vectors: np.ndarray, records: list[VectorRecord]) -> None:
@@ -94,24 +99,28 @@ class VectorRepository:
         self, session_id: str, query_vector: np.ndarray, top_k: int
     ) -> list[tuple[VectorRecord, float]]:
         """Return up to ``top_k`` (record, score) pairs, best score first."""
-        session_index = self._sessions.get(session_id)
-        if session_index is None or session_index.index.ntotal == 0:
-            return []
-        query = np.ascontiguousarray(query_vector, dtype=np.float32).reshape(1, -1)
-        if query.shape[1] != session_index.dimension:
-            raise VectorStoreError("Query embedding dimension does not match the session index.")
-        k = min(top_k, session_index.index.ntotal)
-        scores, positions = session_index.index.search(query, k)
-        results: list[tuple[VectorRecord, float]] = []
-        for score, position in zip(scores[0], positions[0]):
-            if position < 0:
-                continue
-            results.append((session_index.records[int(position)], float(score)))
-        return results
+        with self._lock:
+            session_index = self._sessions.get(session_id)
+            if session_index is None or session_index.index.ntotal == 0:
+                return []
+            query = np.ascontiguousarray(query_vector, dtype=np.float32).reshape(1, -1)
+            if query.shape[1] != session_index.dimension:
+                raise VectorStoreError(
+                    "Query embedding dimension does not match the session index."
+                )
+            k = min(top_k, session_index.index.ntotal)
+            scores, positions = session_index.index.search(query, k)
+            results: list[tuple[VectorRecord, float]] = []
+            for score, position in zip(scores[0], positions[0]):
+                if position < 0:
+                    continue
+                results.append((session_index.records[int(position)], float(score)))
+            return results
 
     def count(self, session_id: str) -> int:
-        session_index = self._sessions.get(session_id)
-        return 0 if session_index is None else int(session_index.index.ntotal)
+        with self._lock:
+            session_index = self._sessions.get(session_id)
+            return 0 if session_index is None else int(session_index.index.ntotal)
 
     def has_session(self, session_id: str) -> bool:
         return self.count(session_id) > 0

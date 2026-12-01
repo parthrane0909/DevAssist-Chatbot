@@ -73,3 +73,29 @@ class TestUnsupported:
     def test_unsupported_extension_raises(self):
         with pytest.raises(ExtractionError):
             extract_text("archive.zip", b"anything")
+
+
+class TestExtractedTextCap:
+    """Audit regression C6 (FR-13/FR-15): extracted text is capped so a
+    crafted PDF cannot amplify a small upload into unbounded memory use."""
+
+    def test_plain_text_over_cap_is_rejected(self, monkeypatch):
+        from app.services import extraction_service
+
+        monkeypatch.setattr(extraction_service, "MAX_EXTRACTED_TEXT_CHARS", 10)
+        with pytest.raises(ExtractionError, match="processing limit"):
+            extract_text("big.txt", b"01234567890123456789")
+
+    def test_pdf_over_cap_is_rejected(self, monkeypatch):
+        from app.services import extraction_service
+
+        # "Hello DevAssist" is 15 characters — over a 10-character cap.
+        monkeypatch.setattr(extraction_service, "MAX_EXTRACTED_TEXT_CHARS", 10)
+        with pytest.raises(ExtractionError, match="processing limit"):
+            extract_text("big.pdf", pdf_bytes("Hello DevAssist"))
+
+    def test_text_at_cap_is_accepted(self, monkeypatch):
+        from app.services import extraction_service
+
+        monkeypatch.setattr(extraction_service, "MAX_EXTRACTED_TEXT_CHARS", 10)
+        assert extract_text("exact.txt", b"0123456789") == "0123456789"

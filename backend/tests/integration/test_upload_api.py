@@ -107,10 +107,21 @@ class TestUploadRejections:
         assert response.status_code == 404
         assert response.json()["code"] == "session_not_found"
 
-    def test_malformed_session_422(self, client: TestClient):
+    def test_malformed_session_404_per_fr20(self, client: TestClient):
+        # FR-20 groups invalid and unknown sessions under 404.
         response = upload(client, "not-a-uuid", "notes.txt", b"hello")
-        assert response.status_code == 422
+        assert response.status_code == 404
         assert response.json()["code"] == "invalid_session_id"
+
+    def test_over_cap_extracted_text_returns_422(self, client: TestClient, session_id: str, monkeypatch):
+        """Audit regression C6 (FR-13): extraction failure due to the output cap
+        maps to a typed 422, leaving no stale state."""
+        from app.services import extraction_service
+
+        monkeypatch.setattr(extraction_service, "MAX_EXTRACTED_TEXT_CHARS", 10)
+        response = upload(client, session_id, "big.txt", b"01234567890123456789", "text/plain")
+        assert response.status_code == 422
+        assert response.json()["code"] == "extraction_failed"
 
     def test_failed_upload_leaves_no_stale_state(
         self, client: TestClient, state, session_id: str

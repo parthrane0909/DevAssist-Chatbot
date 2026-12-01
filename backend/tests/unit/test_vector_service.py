@@ -6,6 +6,7 @@ Uses deterministic synthetic embeddings so these tests stay fast and offline.
 
 from __future__ import annotations
 
+import threading
 import uuid
 
 import numpy as np
@@ -144,3 +145,48 @@ class TestErrors:
         vectors = normalized_random(2, seed=14)
         with pytest.raises(ValueError):
             service.index_document(session, "doc-a", chunks_for("doc-a", session, 3), vectors)
+
+
+class TestConcurrency:
+    """Audit regression C5 (NFR-05): readers share the writer lock, so a
+    concurrent upload can never mutate the FAISS index mid-search or mid-rebuild.
+    (Smoke/stress test — asserts no crash, no deadlock, consistent final state.)"""
+
+    def test_concurrent_index_remove_and_search_never_raise(self):
+        service = VectorService(VectorRepository())
+        session = sid()
+        errors: list[BaseException] = []
+        barrier = threading.Barrier(4)
+
+        def write_loop(seed: int) -> None:
+            try:
+                barrier.wait(timeout=10)
+                for i in range(40):
+                    doc_id = f"doc-{seed}-{i}"
+                    vectors = normalized_random(8, seed=seed * 1000 + i)
+                    service.index_document(session, doc_id, chunks_for(doc_id, session, 8), vectors)
+                    service.remove_document(session, doc_id)  # forces index rebuild
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        def read_loop() -> None:
+            try:
+                query = normalized_random(1, seed=999)[0]
+                barrier.wait(timeout=10)
+                for _ in range(150):
+                    service.search(session, query, top_k=3)
+                    service.count(session)
+                    service.has_documents(session)
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        threads = [threading.Thread(target=write_loop, args=(s,)) for s in (1, 2)]
+        threads += [threading.Thread(target=read_loop) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=60)
+
+        assert not any(thread.is_alive() for thread in threads), "deadlocked"
+        assert errors == [], f"concurrent access raised: {errors!r}"
+        assert service.count(session) == 0  # every added document was removed

@@ -140,4 +140,60 @@ describe('chatSocket', () => {
     expect(FakeWebSocket.instances).toHaveLength(1)
     expect(chat.connection).not.toBe('open')
   })
+
+  // --- regression: FR-64 bounded reconnection (audit C4) -------------------
+
+  it('stays bounded when the server accepts then closes without events', () => {
+    // Regression: `onopen` used to reset the attempt budget, but the server
+    // accepts the handshake before validating the session (accept-then-close),
+    // so a reset-on-open looped forever against a dead session.
+    openSocket().simulateClose() // → retry 1
+    vi.advanceTimersByTime(500)
+    FakeWebSocket.latest().simulateOpen() // accepted...
+    FakeWebSocket.latest().simulateClose() // ...then closed → retry 2
+    vi.advanceTimersByTime(1000)
+    FakeWebSocket.latest().simulateOpen()
+    FakeWebSocket.latest().simulateClose() // → retry 3
+    vi.advanceTimersByTime(1500)
+    FakeWebSocket.latest().simulateOpen()
+    FakeWebSocket.latest().simulateClose() // budget exhausted → stop
+    vi.advanceTimersByTime(10_000)
+    expect(FakeWebSocket.instances).toHaveLength(4) // 1 original + MAX 3 retries
+  })
+
+  it('does not reconnect after the server rejects the session (4404)', () => {
+    openSocket().simulateClose(4404)
+    vi.advanceTimersByTime(10_000)
+    expect(FakeWebSocket.instances).toHaveLength(1)
+    expect(chat.lastError).toContain('Refresh the page')
+    expect(chat.connection).toBe('closed')
+  })
+
+  it('does not reconnect after the server rejects the origin (4403)', () => {
+    openSocket().simulateClose(4403)
+    vi.advanceTimersByTime(10_000)
+    expect(FakeWebSocket.instances).toHaveLength(1)
+    expect(chat.lastError).toContain('not allowed')
+  })
+
+  it('resets the reconnect budget after a server event proves liveness', () => {
+    openSocket().simulateClose() // → retry 1
+    vi.advanceTimersByTime(500)
+    const proven = FakeWebSocket.latest()
+    proven.simulateOpen()
+    proven.simulateMessage({ status: 'started' }) // server alive → budget reset
+    proven.simulateClose() // → retry 1 again
+    vi.advanceTimersByTime(500)
+    FakeWebSocket.latest().simulateOpen()
+    FakeWebSocket.latest().simulateClose() // → retry 2
+    vi.advanceTimersByTime(1000)
+    FakeWebSocket.latest().simulateOpen()
+    FakeWebSocket.latest().simulateClose() // → retry 3
+    vi.advanceTimersByTime(1500)
+    FakeWebSocket.latest().simulateOpen()
+    FakeWebSocket.latest().simulateClose() // exhausted → stop
+    vi.advanceTimersByTime(10_000)
+    // Without the event reset this sequence would stop one socket earlier.
+    expect(FakeWebSocket.instances).toHaveLength(5)
+  })
 })
