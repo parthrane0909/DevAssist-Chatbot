@@ -1,0 +1,127 @@
+"""WebSocket chat endpoint: ``/ws/chat?session_id=<UUID>``.
+
+Inbound (documented original format)::
+
+    {"message": "How do I fix this bug?"}
+
+Outbound events (documented shapes preserved)::
+
+    {"status": "started"}                       (additive)
+    {"token": "Try", "status": "streaming"}
+    {"status": "done"}
+    {"status": "error", "message": "..."}       (additive)
+
+Every request that keeps its connection open ends in ``done`` or ``error``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+
+from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
+from pydantic import ValidationError
+
+from app.core.exceptions import GENERIC_GENERATION_ERROR, DevAssistError, LLMError
+from app.core.state import AppState
+from app.schemas.chat import ChatMessageIn
+from app.schemas.websocket import done_event, error_event, started_event, token_event
+from app.services.retrieval_service import RetrievedChunk
+
+router = APIRouter()
+
+WS_UNKNOWN_SESSION_CODE = 4404
+INVALID_MESSAGE_HINT = 'Invalid message format. Expected JSON: {"message": "your question"}'
+
+logger = logging.getLogger("devassist.websocket")
+
+
+@router.websocket("/ws/chat")
+async def chat_websocket(
+    websocket: WebSocket,
+    session_id: str | None = Query(default=None),
+) -> None:
+    state: AppState = websocket.app.state.devassist
+
+    # Reject unknown/malformed sessions before accepting the connection.
+    if not state.session_service.exists(session_id):
+        await websocket.close(code=WS_UNKNOWN_SESSION_CODE, reason="Unknown session")
+        return
+    session = state.session_service.get(str(session_id))
+    sid = session.session_id
+
+    await websocket.accept()
+    logger.debug("WebSocket connected (session=%s)", sid)
+    try:
+        while True:
+            raw = await websocket.receive_text()
+            await _handle_message(websocket, state, sid, raw)
+    except WebSocketDisconnect:
+        logger.debug("WebSocket disconnected (session=%s)", sid)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("Unhandled WebSocket error (session=%s)", sid)
+        try:
+            await websocket.close(code=1011, reason="Internal error")
+        except RuntimeError:  # already closed
+            pass
+
+
+async def _handle_message(
+    websocket: WebSocket, state: AppState, session_id: str, raw: str
+) -> None:
+    """Run one full generation cycle (context → prompt → stream → terminal)."""
+    try:
+        payload = ChatMessageIn.model_validate_json(raw)
+    except (ValidationError, ValueError):
+        await _send(websocket, error_event(INVALID_MESSAGE_HINT))
+        return
+
+    question = payload.message
+    state.session_service.add_message(session_id, "user", question)
+    await _send(websocket, started_event())
+
+    chunks = await _retrieve_context(state, session_id, question)
+    messages = state.build_prompt(question, chunks)
+
+    generated: list[str] = []
+    try:
+        async for token in state.llm_service.stream(messages):
+            generated.append(token)
+            await _send(websocket, token_event(token))
+        await _send(websocket, done_event())
+        state.session_service.add_message(session_id, "assistant", "".join(generated))
+    except WebSocketDisconnect:
+        raise  # client left mid-generation: stop, no terminal event needed
+    except asyncio.CancelledError:
+        raise
+    except LLMError as exc:
+        logger.warning("LLM error (session=%s, code=%s)", session_id, exc.code)
+        await _send(websocket, error_event(exc.message))
+    except DevAssistError as exc:
+        logger.warning("Generation error (session=%s, code=%s)", session_id, exc.code)
+        await _send(websocket, error_event(exc.message))
+    except Exception:
+        logger.exception("Unexpected generation failure (session=%s)", session_id)
+        await _send(websocket, error_event(GENERIC_GENERATION_ERROR))
+
+
+async def _retrieve_context(
+    state: AppState, session_id: str, question: str
+) -> list[RetrievedChunk]:
+    """Retrieve RAG context; on failure, degrade to a non-RAG answer (logged)."""
+    try:
+        return await asyncio.to_thread(state.retrieval_service.retrieve, session_id, question)
+    except Exception:
+        logger.warning(
+            "Retrieval failed (session=%s); answering without RAG context",
+            session_id,
+            exc_info=True,
+        )
+        return []
+
+
+async def _send(websocket: WebSocket, payload: dict) -> None:
+    await websocket.send_text(json.dumps(payload, ensure_ascii=False))

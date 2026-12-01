@@ -1,0 +1,24 @@
+# DevAssist Chatbot — backend dependencies (Python 3.11+)
+#
+# The extra index provides CPU-only PyPI wheels for torch, which keeps the
+# install small (~200 MB) instead of pulling the CUDA build (~3+ GB).
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+# --- Web framework ---
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+pydantic>=2.9,<3
+pydantic-settings>=2.5,<3
+python-multipart>=0.0.9,<1
+
+# --- AI / RAG ---
+torch>=2.2,<3
+sentence-transformers>=3.0,<6
+faiss-cpu>=1.8.0,<2
+PyMuPDF>=1.24,<2
+groq>=0.11,<1
+
+# --- Testing ---
+pytest>=8.2,<9
+pytest-asyncio>=0.24,<1
+httpx>=0.27,<1
