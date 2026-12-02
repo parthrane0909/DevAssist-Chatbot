@@ -133,22 +133,35 @@ class LLMRateLimitError(LLMError):
 class LLMAuthenticationError(LLMError):
     status_code = 502
     code = "llm_authentication_failed"
-    default_message = "Authentication with the AI provider failed. Please contact the administrator."
+    # No secrets; tells the operator where to look without echoing any value.
+    default_message = "Groq authentication failed. Check your API key."
 
 
 class LLMTimeoutError(LLMError):
     status_code = 504
     code = "llm_timeout"
-    default_message = "The AI provider timed out. Please try again."
+    default_message = "The AI provider took too long to respond."
 
 
 class LLMUnavailableError(LLMError):
     status_code = 502
     code = "llm_unavailable"
-    default_message = "The AI provider is currently unavailable. Please try again shortly."
+    default_message = "The AI provider is temporarily unavailable. Please try again."
+
+
+class LLMNetworkError(LLMUnavailableError):
+    """Could not reach the provider (connection failure), vs provider 5xx.
+
+    Subclass of :class:`LLMUnavailableError` so existing handling is preserved,
+    while diagnostics can distinguish network failure from provider outage.
+    """
+
+    status_code = 502
+    code = "llm_network"
+    default_message = "Unable to reach the AI provider. Check your connection."
 
 
 class LLMInvalidRequestError(LLMError):
     status_code = 400
     code = "llm_invalid_request"
-    default_message = "The request could not be processed as sent."
+    default_message = "The configured Groq model or request is invalid."

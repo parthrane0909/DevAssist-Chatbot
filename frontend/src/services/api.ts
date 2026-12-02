@@ -1,6 +1,6 @@
 /** Typed HTTP client for the DevAssist backend (native fetch, no SDK). */
 
-import type { SessionResponse, UploadResponse } from '../types'
+import type { ProviderStatus, SessionResponse, UploadResponse } from '../types'
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000').replace(
   /\/+$/,
@@ -44,11 +44,21 @@ export async function createSession(): Promise<SessionResponse> {
   return request<SessionResponse>('/sessions', { method: 'POST' })
 }
 
+/** Safe provider status (no secrets). Backend connectivity = this resolves. */
+export async function getProviderStatus(): Promise<ProviderStatus> {
+  return request<ProviderStatus>('/status')
+}
+
 export async function uploadDocument(file: File, sessionId: string): Promise<UploadResponse> {
   const form = new FormData()
   form.append('file', file, file.name)
   form.append('session_id', sessionId)
   return request<UploadResponse>('/upload', { method: 'POST', body: form })
+}
+
+/** Delete a session (clears its documents/vectors server-side). */
+export async function deleteSession(sessionId: string): Promise<void> {
+  await request<{ status: string }>(`/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' })
 }
 
 export async function deleteDocument(documentId: string, sessionId: string): Promise<void> {

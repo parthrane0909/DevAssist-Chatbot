@@ -7,6 +7,7 @@ import {
   connect,
   disconnect,
   resetSocketForTests,
+  retryMessage,
   sendChatMessage,
 } from '../src/services/chatSocket'
 import { useChatStore } from '../src/stores/chatStore'
@@ -195,5 +196,98 @@ describe('chatSocket', () => {
     vi.advanceTimersByTime(10_000)
     // Without the event reset this sequence would stop one socket earlier.
     expect(FakeWebSocket.instances).toHaveLength(5)
+  })
+
+
+  // --- Phase 3/4/7: generation error != WS error; retry (Phase 5) ----------
+
+  it('application-level error event does NOT set WebSocket connection to error', () => {
+    const socket = openSocket()
+    sendChatMessage('hello')
+    socket.simulateMessage({ status: 'error', message: 'The AI provider is temporarily unavailable. Please try again.' })
+    expect(chat.connection).toBe('open') // socket still healthy
+    expect(chat.generating).toBe(false)
+    expect(chat.lastError).toContain('temporarily unavailable')
+  })
+
+  it('actual socket error sets connection error', () => {
+    const socket = openSocket()
+    socket.simulateError()
+    expect(chat.connection).toBe('error')
+  })
+
+  it('actual socket close sets disconnected', () => {
+    const socket = openSocket()
+    socket.simulateClose()
+    expect(chat.connection).toBe('closed')
+  })
+
+  it('subsequent message succeeds after an app-level error without reconnect', () => {
+    const socket = openSocket()
+    const socketBefore = socket
+    sendChatMessage('first')
+    socket.simulateMessage({ status: 'error', message: 'boom' })
+    expect(chat.connection).toBe('open')
+    expect(sendChatMessage('second')).toBe(true)
+    expect(FakeWebSocket.instances).toHaveLength(1) // no reconnect
+    expect(socketBefore.sent.length).toBe(2)
+    socket.simulateMessage({ status: 'done' })
+    expect(chat.generating).toBe(false)
+  })
+
+  it('retry re-sends original message; no duplicate user or assistant message', () => {
+    const socket = openSocket()
+    sendChatMessage('original question')
+    socket.simulateMessage({ status: 'error', message: 'fail' })
+    expect(chat.messages.filter((m) => m.role === 'user')).toHaveLength(1)
+
+    const failed = chat.messages.find((m) => m.role === 'assistant')!
+    expect(retryMessage(failed.id)).toBe(true)
+
+    // no new user message; failed assistant replaced (not duplicated)
+    expect(chat.messages.filter((m) => m.role === 'user')).toHaveLength(1)
+    expect(chat.messages.filter((m) => m.role === 'user')[0].content).toBe('original question')
+    expect(chat.messages.filter((m) => m.role === 'assistant')).toHaveLength(1)
+    expect(chat.retryingId).not.toBeNull()
+    // payload retries ORIGINAL text with additive retry flag
+    expect(JSON.parse(socket.sent[socket.sent.length - 1])).toEqual({ message: 'original question', retry: true })
+    // no reconnect; session preserved
+    expect(FakeWebSocket.instances).toHaveLength(1)
+
+    socket.simulateMessage({ status: 'done' })
+    expect(chat.messages.filter((m) => m.role === 'assistant')).toHaveLength(1)
+    expect(chat.messages.filter((m) => m.role === 'assistant')[0].status).toBe('complete')
+    expect(chat.retryingId).toBeNull()
+  })
+
+  it('retry is disabled while another generation is active', () => {
+    const socket = openSocket()
+    sendChatMessage('first')
+    socket.simulateMessage({ status: 'error', message: 'fail' })
+    const failed = chat.messages.find((m) => m.role === 'assistant')!
+    // start another generation
+    sendChatMessage('other') // generating = true now
+    expect(chat.generating).toBe(true)
+    expect(retryMessage(failed.id)).toBe(false)
+  })
+
+  it('retry refuses when socket is not open', () => {
+    const socket = openSocket()
+    sendChatMessage('x')
+    socket.simulateMessage({ status: 'error', message: 'fail' })
+    const failed = chat.messages.find((m) => m.role === 'assistant')!
+    socket.simulateClose()
+    expect(retryMessage(failed.id)).toBe(false)
+  })
+
+  it('handles additive sources event and clears on new message (no fabrication)', () => {
+    const socket = openSocket()
+    sendChatMessage('q')
+    socket.simulateMessage({ status: 'sources', grounded: true, sources: [{ filename: 'a.md', chunk_index: 0, excerpt: 'x', score: 0.4 }] })
+    expect(chat.grounded).toBe(true)
+    expect(chat.sources).toHaveLength(1)
+    socket.simulateMessage({ status: 'done' })
+    sendChatMessage('next')
+    expect(chat.sources).toHaveLength(0) // cleared for the new message
   })
 })

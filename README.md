@@ -22,7 +22,7 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-cp .env.example .env          # then edit — see "Configuration"
+cp -n .env.example .env         # then edit — see "Configuration"
 ```
 
 Run in **mock** mode (no API key needed, fully local):
@@ -180,7 +180,7 @@ Connect: `ws://localhost:8000/ws/chat?session_id=<UUID>`
 ├── README.md                # this file
 ├── backend/
 │   ├── app/
-│   │   ├── api/routes/      # health, sessions, upload
+│   │   ├── api/routes/      # health (+/status), sessions, upload
 │   │   ├── api/websocket/   # /ws/chat
 │   │   ├── core/            # config, exceptions, logging, state
 │   │   ├── models/          # session, document, chunk
@@ -199,6 +199,18 @@ Connect: `ws://localhost:8000/ws/chat?session_id=<UUID>`
 ```
 
 ---
+
+## Testing
+
+```bash
+# backend (mock-forced; no paid API calls) — 232 passed
+cd backend && ./.venv/bin/python -m pytest -q
+
+# frontend — 75 passed, lint clean, typecheck clean, build OK
+cd frontend && npm run test && npm run lint && npm run typecheck && npm run build
+```
+
+**Real Groq smoke** (not part of the automated suite): start backend in `groq` mode, then verify `/status`, a programming question (streamed + `done`, no mock), app-error→success on the same WebSocket, a RAG upload + `sources`, and programming-only refusal. Clearly distinguish this real-provider check from mocked-SDK tests. **Browser layout numeric checks run separately via headless Chrome CDP; pixel visual QA is not part of automated tests**.
 
 ## Troubleshooting
 
@@ -221,10 +233,22 @@ Connect: `ws://localhost:8000/ws/chat?session_id=<UUID>`
 - **No persistence** — all state is in-memory; restart clears everything
   (required by spec: no DB, no permanent file storage).
 - **No authentication** — anyone who can reach the port can use it.
-- **Groq path unverified live** — no API key was available during development;
-  Groq integration is covered by unit/integration tests with a stubbed client
-  only. The mock provider is used for all live E2E runs.
-- **Programming-only refusal** is verifiable only at prompt-construction
-  level under the mock provider.
+- **Groq verified live in this environment** (`provider=groq`, real streamed
+  inference, `done`, no mock, no silent fallback, app-error→success on the
+  same WebSocket, RAG `sources`, programming-only refusal). **You must verify
+  your own key + model**; `provider_initialized` ≠ key-valid/reachable
+  (proven by a real call). Automated tests use a **stubbed Groq SDK**, and
+  are not real-API verification. Transient real `llm_unavailable` (provider
+  5xx / network) cannot be forced deterministically.
+- **Programming-only refusal** is **prompt-level** enforcement (not a
+  guaranteed adversarial security boundary).
 - Rate-limit handling is provider-driven: the exact spec message is surfaced
   when the LLM reports a rate limit (there is no client-side cooldown timer).
+
+---
+
+## Phase 4/5 UI + UX (implemented; browser visual QA NOT verified)
+
+Professional 4-panel developer workspace (**lavender outer + dark `#211A2B` shell + light workspace + `#7653A5` purple**, Tailwind v4 tokens): **icon rail · knowledge sidebar · main chat · collapsible context panel** (responsive; sidebars→drawers on small screens; only working destinations; no fake controls). Context panel shows **real** conversation/knowledge/**retrieved sources** (additive WS `sources` event; `grounded`; no invented scores/citations; not-grounded when none)/safe provider+model. **Markdown** + **syntax highlighting** (incl. C++/C#/Python/JS/TS/Java/SQL/HTML/CSS/Bash/JSON/YAML) + **copy-code** (exact, feedback; sanitized). **Generation vs connection states separate**; **Retry** for failed messages (no dup session/user/assistant; disabled during generation; progress). **New session / delete session**. No redesign-in-name-only; existing RAG/WS/Groq/protocol preserved.
+
+**Layout numeric + computed-style verified via headless Chrome CDP at 1440/1280/768/390 (no horizontal overflow, structure, real colors, 20px radius); pixel-level visual QA NOT verified** (no image input; not claimed).

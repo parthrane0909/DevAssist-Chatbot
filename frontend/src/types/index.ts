@@ -41,9 +41,27 @@ export interface SessionResponse {
   session_id: string
 }
 
+/** Safe, secret-free provider status from `GET /status`. */
+export interface ProviderStatus {
+  backend: string
+  provider: string // "groq" | "mock"
+  provider_initialized: boolean // client constructed; NOT proof Groq is reachable
+  mock: boolean
+  model?: string | null // configured model name (not a secret)
+}
+
 /** Events emitted by the backend WebSocket protocol. */
+export interface RetrievedSource {
+  filename: string
+  chunk_index: number
+  excerpt: string
+  score: number
+}
+
 export interface ServerEvent {
   token?: string
-  status?: 'started' | 'streaming' | 'done' | 'error'
+  status?: 'started' | 'streaming' | 'done' | 'error' | 'sources'
   message?: string
+  sources?: RetrievedSource[]
+  grounded?: boolean
 }

@@ -99,4 +99,28 @@ describe('MessageItem', () => {
     expect(wrapper.get('[data-testid="assistant-bubble"]').text()).toContain('partial answer')
     wrapper.unmount()
   })
+
+  it('shows a retry button on a failed assistant message and emits retry', async () => {
+    const wrapper = mount(MessageItem, {
+      props: { message: { id: 'a1', role: 'assistant', content: '', status: 'error', createdAt: 0 }, canRetry: true },
+    })
+    const btn = wrapper.get('[data-testid="retry-button"]')
+    expect(btn.attributes('disabled')).toBeUndefined()
+    await btn.trigger('click')
+    expect(wrapper.emitted('retry')?.[0]).toEqual(['a1'])
+  })
+
+  it('disables retry while another generation is active', () => {
+    const wrapper = mount(MessageItem, {
+      props: { message: { id: 'a1', role: 'assistant', content: '', status: 'error', createdAt: 0 }, canRetry: false },
+    })
+    expect(wrapper.get('[data-testid="retry-button"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('indicates retry progress', () => {
+    const wrapper = mount(MessageItem, {
+      props: { message: { id: 'a1', role: 'assistant', content: '', status: 'streaming', createdAt: 0 }, retrying: true },
+    })
+    expect(wrapper.find('[data-testid="retry-progress"]').exists()).toBe(true)
+  })
 })

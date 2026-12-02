@@ -15,7 +15,9 @@ WebSocket layer only see the generic ``stream()`` interface.
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
+import uuid
 from collections.abc import AsyncIterator
 from typing import Protocol
 
@@ -28,6 +30,7 @@ from app.core.exceptions import (
     LLMAuthenticationError,
     LLMError,
     LLMInvalidRequestError,
+    LLMNetworkError,
     LLMRateLimitError,
     LLMTimeoutError,
     LLMUnavailableError,
@@ -35,6 +38,10 @@ from app.core.exceptions import (
 
 DEFAULT_TIMEOUT_SECONDS = 60.0
 MAX_RETRY_DELAY_SECONDS = 10.0
+
+logger = logging.getLogger("devassist.llm")
+
+PROVIDER_NAME = GROQ_PROVIDER
 
 
 class LLMService(Protocol):
@@ -78,6 +85,7 @@ class GroqLLMService:
     async def stream(self, messages: list[dict[str, str]]) -> AsyncIterator[str]:
         attempt = 0
         streamed_any = False
+        correlation_id = uuid.uuid4().hex
         while True:
             try:
                 stream = await self._client.chat.completions.create(  # type: ignore[attr-defined]
@@ -103,6 +111,9 @@ class GroqLLMService:
                     and delay is not None
                     and delay <= MAX_RETRY_DELAY_SECONDS
                 )
+                self._log_provider_failure(
+                    exc, streamed_any=streamed_any, correlation_id=correlation_id, will_retry=can_retry
+                )
                 if can_retry:
                     attempt += 1
                     if delay > 0:
@@ -110,15 +121,48 @@ class GroqLLMService:
                     continue
                 raise LLMRateLimitError() from exc
             except groq.AuthenticationError as exc:
+                self._log_provider_failure(exc, streamed_any=streamed_any, correlation_id=correlation_id)
                 raise LLMAuthenticationError() from exc
             except groq.APITimeoutError as exc:
+                # NB: APITimeoutError subclasses APIConnectionError — order matters.
+                self._log_provider_failure(exc, streamed_any=streamed_any, correlation_id=correlation_id)
                 raise LLMTimeoutError() from exc
             except groq.BadRequestError as exc:
+                self._log_provider_failure(exc, streamed_any=streamed_any, correlation_id=correlation_id)
                 raise LLMInvalidRequestError() from exc
-            except (groq.InternalServerError, groq.APIConnectionError) as exc:
+            except groq.InternalServerError as exc:
+                self._log_provider_failure(exc, streamed_any=streamed_any, correlation_id=correlation_id)
                 raise LLMUnavailableError() from exc
+            except groq.APIConnectionError as exc:
+                self._log_provider_failure(exc, streamed_any=streamed_any, correlation_id=correlation_id)
+                raise LLMNetworkError() from exc
             except groq.GroqError as exc:
+                self._log_provider_failure(exc, streamed_any=streamed_any, correlation_id=correlation_id)
                 raise LLMError() from exc
+
+    def _log_provider_failure(
+        self, exc: Exception, *, streamed_any: bool, correlation_id: str, will_retry: bool = False
+    ) -> None:
+        """Structured, secret-free provider-failure diagnostics (Phase 1/2).
+
+        Never logs API keys, Authorization headers, env dumps, user content,
+        provider error *messages*, or unredacted provider payloads — only a
+        safe provider error *code*. `streamed_any` distinguishes failure
+        before the first token vs mid-stream; `will_retry` notes bounded retry.
+        """
+        phase = "mid_stream" if streamed_any else "pre_stream"
+        logger.warning(
+            "provider=%s exception_class=%s http_status=%s provider_code=%s "
+            "request_id=%s correlation_id=%s phase=%s will_retry=%s",
+            PROVIDER_NAME,
+            type(exc).__name__,
+            getattr(exc, "status_code", None),
+            _safe_provider_code(exc),
+            getattr(exc, "request_id", None),
+            correlation_id,
+            phase,
+            will_retry,
+        )
 
     @staticmethod
     def _retry_delay(exc: groq.RateLimitError) -> float | None:
@@ -191,6 +235,18 @@ def _default_response(messages: list[dict[str, str]]) -> str:
         f"You asked: {question}\n\n"
         "```python\nprint('hello from the mock provider')\n```"
     )
+
+
+def _safe_provider_code(exc: Exception) -> str | None:
+    """Extract ONLY a safe provider error *code* (never the message/payload)."""
+    body = getattr(exc, "body", None)
+    if isinstance(body, dict):
+        err = body.get("error", body)
+        if isinstance(err, dict):
+            code = err.get("code") or err.get("type")
+            if isinstance(code, str) and code:
+                return code
+    return None
 
 
 def _tokenize(text: str) -> list[str]:

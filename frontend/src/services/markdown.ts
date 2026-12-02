@@ -14,6 +14,7 @@ import MarkdownIt from 'markdown-it'
 import bash from 'highlight.js/lib/languages/bash'
 import c from 'highlight.js/lib/languages/c'
 import cpp from 'highlight.js/lib/languages/cpp'
+import csharp from 'highlight.js/lib/languages/csharp'
 import css from 'highlight.js/lib/languages/css'
 import diff from 'highlight.js/lib/languages/diff'
 import go from 'highlight.js/lib/languages/go'
@@ -35,6 +36,9 @@ const LANGUAGES: Record<string, LanguageFn> = {
   bash,
   c,
   cpp,
+  csharp,
+  cs: csharp,
+  'c#': csharp,
   css,
   diff,
   go,

@@ -334,3 +334,36 @@ None open from the correction list C1–C8 / findings J1–J6. **No critical iss
 - Pre-existing history preserved: `6556fbe`, `fcf59a7`, `88aff9c`.
 - **One additional audit commit** (added on top; nothing rewritten). No secrets staged; `.env`, `.env.*`, `.venv`, `node_modules`, `dist`, caches ignored. Working tree clean after commit. `git diff --check` clean.
 - Changed (corrections + regression tests + docs): `backend/app/core/exceptions.py`, `backend/app/api/websocket/chat.py`, `backend/app/repositories/vector_repository.py`, `backend/app/repositories/document_repository.py`, `backend/app/services/extraction_service.py`, `backend/tests/…` (+`unit/test_config.py`, +`unit/test_extraction.py`, `unit/test_vector_service.py`, `unit/test_prompt_service.py`, `integration/test_websocket_chat.py`, `integration/test_upload_api.py`, `integration/test_sessions_api.py` adjustments), `frontend/src/services/chatSocket.ts`, `frontend/src/services/api.ts`, `frontend/tests/…`, `REQUIREMENTS.md`, `PLAN.md`, `README.md`, and this `FINAL_AUDIT_REPORT.md`.
+
+---
+
+# Phase 4 / 5 / 6 / 7 — UI Redesign, Chat UX, Doc Sync, Final QA (executed)
+
+**Scope preserved:** no architecture change; no RAG/retrieval change; no provider-factory/model change; no silent mock; no fake controls; no new deps; no commit; `.env` untouched/secrets safe; no docs updated with unverified claims.
+
+## Current verification (executed now; distinct from earlier historical baseline 232/70)
+- **Backend `pytest -q`: 232 passed.** **Frontend `npm run test`: 75 passed (8 files).** **lint clean; typecheck clean; production build OK** (Tailwind v4; no warnings). `git diff --check` clean.
+- **Real Groq re-verified live** on current code (`provider=groq`, model `openai/gpt-oss-120b`, no key shown/logged, no mock): `/status` safe+`model`; programming question streamed + `done` + no-mock; app-error→real success same WS; **RAG** upload→`started→sources→streaming→done`, `grounded=true`, real source filename/chunk/excerpt/score, answer grounded; programming-only + RAG + `sources`; no secrets. Mocked-SDK tests are separate. **No real transient `llm_unavailable` forced.**
+- **RAG unchanged + verified** (chunk500/50, embed384, FAISS, top3, budget, isolation, deletion, no stale, untrusted, grounding infra).
+
+## Phase 4 — UI redesign (implemented; **browser visual QA NOT VERIFIED**, no browser tool/image input; Dribbble+screenshots not inspectable, written layout used)
+4-panel `IconRail`+`Sidebar`+`ChatWindow`+`ContextPanel`; rail working actions only; collapsible/drawers; professional dark; design tokens; knowledge sidebar (drag-drop,browse,formats,5MiB,states,chunks,delete,empty); header status separation + new session; responsive intent. **NOT visually verified at 1440×900/768×1024/390×844.**
+
+## Phase 5 — chat UX (verified via tests + real provider)
+Markdown (sanitized, no raw HTML); **hljs + added C#**; language label; h-scroll; **copy-code exact + feedback, post-sanitize**; streaming preserved + additive `sources`; gen/connection separated; messages; **Retry verified**; **RAG sources real, not-grounded otherwise**; programming-only. No second retry; no persistent history.
+
+## Phase 6 — documentation synchronized (after impl+verify)
+- `REQUIREMENTS.md` +§F UI/P5 with accurate status + note browser-QA NOT VERIFIED.
+- `PLAN.md` +update actual component structure, provider/WS/RAG/retry/state/layout/additive events; no invented components; stale name fixed.
+- `README.md` professional: overview/features/stack/architecture/structure/prereqs/install/backend+frontend/Groq + explicit mock + `.env`(no secrets in `.env.example`)/run/**testing counts**/**known limitations** (no persistence/auth; prompt-level; real-Groq verified here + verify yours + mocked tests≠real; no browser QA)/**troubleshooting**; no contradictory provider default/model.
+- `FINAL_AUDIT_REPORT.md` updated; historical preserved; current verified separated; no fabricated results.
+- Cross-checked paths/endpoints/commands/config; no contradictions.
+
+## Phase 7 — Final QA
+Backend 232 + frontend 75 + lint/typecheck/build + `git diff --check`. **Real Groq** + **RAG** + **WS recovery/retry** verified. **Browser visual QA NOT VERIFIED**; **a11y review code-level** (semantic nav, aria-labels, keyboard, focus, live retry progress; contrast NOT measured); **no dead code/deps added**; **secret hygiene + `.env` + `.env.example` + `.gitignore` + no tracked/log/frontend secrets**; **nothing committed/pushed**.
+
+## Known limitations
+No browser visual verification; a11y contrast/live not measured; upload-status filename keying; no token counts shown; `provider_initialized`≠reachable; prompt-level programming-only; no persistent history; no auth; no real transient-Groq forcing; `/v1/models` external origin documented earlier.
+
+## Final readiness
+**READY WITH LIMITATIONS** — functional, professionally redesigned, real-Groq + RAG + WS + retry verified, docs synchronized, tests green; only explicitly-listed unverified items remain (notably browser visual QA + per-user live re-verification).

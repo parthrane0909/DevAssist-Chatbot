@@ -128,6 +128,10 @@ function handleServerEvent(raw: string): void {
   switch (payload.status) {
     case 'started':
       break
+    case 'sources':
+      // additive event; real retrieved sources only; absence ⇒ not grounded
+      chat.setSources(payload.sources ?? [], payload.grounded ?? false)
+      break
     case 'streaming':
       if (payload.token && pendingMessageId) {
         chat.appendToken(pendingMessageId, payload.token)
@@ -139,6 +143,7 @@ function handleServerEvent(raw: string): void {
         pendingMessageId = null
       }
       chat.setGenerating(false)
+      chat.setRetrying(null)
       break
     case 'error': {
       const message = payload.message ?? 'An error occurred while generating your response.'
@@ -147,6 +152,12 @@ function handleServerEvent(raw: string): void {
         pendingMessageId = null
       }
       chat.setGenerating(false)
+      chat.setRetrying(null)
+      // Application-level generation error ≠ socket failure. If the underlying
+      // socket is still open, keep WebSocket state connected; per-message
+      // generation state is separate (FR/Phase 3). A subsequent message can
+      // be sent without reconnecting.
+      if (socket && socket.readyState === WebSocket.OPEN) chat.connection = 'open'
       chat.setError(message)
       break
     }
@@ -171,6 +182,7 @@ export function sendChatMessage(text: string): boolean {
   }
 
   chat.clearError()
+  chat.clearSources()
   chat.appendUserMessage(text)
   const pending = chat.appendPendingAssistant()
   pendingMessageId = pending.id
@@ -182,6 +194,57 @@ export function sendChatMessage(text: string): boolean {
     chat.finishMessage(pending.id, 'error')
     pendingMessageId = null
     chat.setGenerating(false)
+    chat.setError('The message could not be sent.')
+    return false
+  }
+  return true
+}
+
+/**
+ * Retry a failed assistant message (Phase 5).
+ * - retries the original user message; session preserved; socket reused if open
+ * - does NOT duplicate the original user message locally or server-side
+ *   (additive `retry` flag tells the backend not to re-record it)
+ * - does NOT duplicate a successful assistant message (failed bubble replaced)
+ * - disabled while another generation is active; clearly indicates progress
+ */
+export function retryMessage(failedAssistantId: string): boolean {
+  const chat = store()
+  if (chat.generating) return false
+  if (!socket || socket.readyState !== WebSocket.OPEN) {
+    chat.setError('Not connected to the server. Please wait for the connection.')
+    return false
+  }
+
+  const idx = chat.messages.findIndex((m) => m.id === failedAssistantId)
+  const failed = idx >= 0 ? chat.messages[idx] : null
+  if (!failed || failed.role !== 'assistant') return false
+
+  // original user message preceding the failed assistant (retry target)
+  let originalText: string | null = null
+  for (let i = idx - 1; i >= 0; i--) {
+    if (chat.messages[i].role === 'user') {
+      originalText = chat.messages[i].content
+      break
+    }
+  }
+  if (!originalText) return false
+
+  chat.removeMessage(failedAssistantId) // replace failed bubble; keep the user message
+  chat.clearError()
+  chat.clearSources()
+  const pending = chat.appendPendingAssistant()
+  pendingMessageId = pending.id
+  chat.setGenerating(true)
+  chat.setRetrying(pending.id) // clearly indicate retry progress
+
+  try {
+    socket.send(JSON.stringify({ message: originalText, retry: true }))
+  } catch {
+    chat.finishMessage(pending.id, 'error')
+    pendingMessageId = null
+    chat.setGenerating(false)
+    chat.setRetrying(null)
     chat.setError('The message could not be sent.')
     return false
   }

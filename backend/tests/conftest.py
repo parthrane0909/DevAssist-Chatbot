@@ -13,15 +13,17 @@ import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
+# Force mock mode for the whole test session BEFORE importing app.main —
+# `app.main` builds a module-level `app = create_app()` at import time, so
+# setting env here guarantees test isolation "even if a developer's local
+# .env configures the live provider" (process env beats `.env` in pydantic).
+os.environ["LLM_PROVIDER"] = "mock"
+os.environ.setdefault("APP_ENV", "test")
+
 from app.core.config import Settings
 from app.core.state import AppState
 from app.main import create_app
 from app.services.llm_service import MockLLMService
-
-# Force mock mode for the whole test session — live Groq is never used,
-# even if a developer's local .env configures the live provider.
-os.environ["LLM_PROVIDER"] = "mock"
-os.environ.setdefault("APP_ENV", "test")
 
 
 def make_settings(**overrides) -> Settings:

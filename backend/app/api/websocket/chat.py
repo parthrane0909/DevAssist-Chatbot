@@ -26,7 +26,7 @@ from pydantic import ValidationError
 from app.core.exceptions import GENERIC_GENERATION_ERROR, DevAssistError, LLMError
 from app.core.state import AppState
 from app.schemas.chat import ChatMessageIn
-from app.schemas.websocket import done_event, error_event, started_event, token_event
+from app.schemas.websocket import done_event, error_event, sources_event, started_event, token_event
 from app.services.retrieval_service import RetrievedChunk
 
 router = APIRouter()
@@ -109,34 +109,51 @@ async def _handle_message(
 
     question = payload.message
     generated: list[str] = []
+    terminal_sent = False
     try:
         # Session bookkeeping first: if the session disappeared mid-connection
         # this raises a typed DevAssistError, caught below, and the client
         # receives a terminal error event instead of a raw connection close.
-        state.session_service.add_message(session_id, "user", question)
+        # On retry, the original user message is already in history — not
+        # re-recorded (no duplicate user message).
+        if not payload.retry:
+            state.session_service.add_message(session_id, "user", question)
         await _send(websocket, started_event())
 
         chunks = await _retrieve_context(state, session_id, question)
         messages = state.build_prompt(question, chunks)
 
+        # Additive `sources` event: which retrieved excerpts were actually
+        # passed to the model. Empty ⇒ not document-grounded; nothing invented.
+        await _send(websocket, sources_event([_source_dict(c) for c in chunks]))
+
         async for token in state.llm_service.stream(messages):
             generated.append(token)
             await _send(websocket, token_event(token))
-        await _send(websocket, done_event())
+        # Record the assistant message BEFORE the terminal event; `done` is
+        # last so nothing can emit a second terminal after it.
         state.session_service.add_message(session_id, "assistant", "".join(generated))
+        await _send(websocket, done_event())
+        terminal_sent = True
     except WebSocketDisconnect:
         raise  # client left mid-generation: stop, no terminal event needed
     except asyncio.CancelledError:
         raise
     except LLMError as exc:
         logger.warning("LLM error (session=%s, code=%s)", session_id, exc.code)
-        await _send(websocket, error_event(exc.message))
+        if not terminal_sent:
+            await _safe_error(websocket, exc.message)
+            terminal_sent = True
     except DevAssistError as exc:
         logger.warning("Generation error (session=%s, code=%s)", session_id, exc.code)
-        await _send(websocket, error_event(exc.message))
+        if not terminal_sent:
+            await _safe_error(websocket, exc.message)
+            terminal_sent = True
     except Exception:
         logger.exception("Unexpected generation failure (session=%s)", session_id)
-        await _send(websocket, error_event(GENERIC_GENERATION_ERROR))
+        if not terminal_sent:
+            await _safe_error(websocket, GENERIC_GENERATION_ERROR)
+            terminal_sent = True
 
 
 async def _retrieve_context(
@@ -156,3 +173,21 @@ async def _retrieve_context(
 
 async def _send(websocket: WebSocket, payload: dict) -> None:
     await websocket.send_text(json.dumps(payload, ensure_ascii=False))
+
+
+def _source_dict(chunk: RetrievedChunk) -> dict:
+    """Safe source view (own content, no secrets)."""
+    return {
+        "filename": chunk.filename,
+        "chunk_index": chunk.chunk_index,
+        "excerpt": chunk.text,
+        "score": chunk.score,
+    }
+
+
+async def _safe_error(websocket: WebSocket, message: str) -> None:
+    """Send a terminal error event; never raise out if the socket is gone."""
+    try:
+        await _send(websocket, error_event(message))
+    except Exception:  # noqa: BLE001 — socket already closing; nothing else to do
+        pass

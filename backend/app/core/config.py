@@ -6,6 +6,8 @@ or from a local (git-ignored) `.env` file, mirroring `.env.example`.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.exceptions import ConfigurationError
@@ -14,12 +16,18 @@ MOCK_PROVIDER = "mock"
 GROQ_PROVIDER = "groq"
 VALID_PROVIDERS = (GROQ_PROVIDER, MOCK_PROVIDER)
 
+# Audit robustness fix: load `.env` relative to this package (backend/), not
+# the process working directory, so `backend/.env` is found no matter where
+# the app is launched from. `.env.example` is never loaded; explicit
+# `_env_file=None` (tests) still disables file loading entirely.
+_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+
 
 class Settings(BaseSettings):
     """Typed application settings (Pydantic v2 + pydantic-settings)."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=_ENV_FILE,
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,

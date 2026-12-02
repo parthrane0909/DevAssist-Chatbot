@@ -279,3 +279,31 @@ APP_ENV=development
 | FR-70–74 | Rate limits & error handling | DOCUMENTED | `llm_service.py`, `chat.py`, `ChatWindow` error UI |
 | FR-80–84 | Sessions, entities, lifecycle, health | DOCUMENTED/RECOMMENDED | `session_service.py`, repos, `/health` |
 | NFR-01…08 | Non-functional set | DOCUMENTED | cross-cutting (see §D) |
+
+---
+
+## F. Phase 4 / Phase 5 — Professional UI redesign + chat UX (implemented, unit-verified)
+
+**Verification status legend:** Implemented = code present · Verified = automated tests executed · Browser visual QA = **NOT VERIFIED** in this environment (no browser automation; jsdom only). Dribbble/screenshot reference not inspectable (no image input); layout follows the written §4.3 description.
+
+| ID | Requirement | Status | Notes |
+|---|---|---|---|
+| UI-01 | Four-panel professional layout: narrow icon rail + knowledge sidebar + main chat + collapsible context panel | Implemented / numeric-layout verified; visual NOT verified | `App.vue`, `IconRail.vue`, `Sidebar.vue`, `ChatWindow.vue`, `ContextPanel.vue`; no Vue Router; **lavender outer + dark `#211A2B` shell + light `#FFFFFF` workspace + `#FAF9FC` context + `#7653A5` purple**; Tailwind v4 `@theme` tokens |
+| UI-02 | Nav rail only exposes working destinations; clear active state; accessible labels; no fake pages | Implemented / not browser-verified | Chat · Knowledge toggle · Context toggle · New session; no Sessions/Settings pages (not implemented) |
+| UI-03 | Responsive desktop/tablet/mobile; sidebars→drawers; no horizontal overflow intent | Implemented / **not browser-verified** | `max-lg:`/`lg:` + drawer overlay; NOT visually verified |
+| UI-04 | Knowledge sidebar: branding, collapse, drag-drop+browse upload, formats+size, progress, states (uploading/processing→indexed/failed), chunk count, delete, empty state | Implemented | existing `UploadPanel`/`DocumentList` preserved; indexed only after backend success; states keyed by filename (documented limitation) |
+| UI-05 | Header separates backend vs WebSocket vs provider-init vs mock; new session; no WS→Groq conflation; no fabricated health | Implemented / verified | `chat.connection` vs `/status`; `providerInitialized`≠reachable |
+| UI-06 | Context panel: conversation, knowledge, **retrieved sources (real, additive WS `sources` event; score real; absent⇒not grounded)**, provider/model safe, empty states; collapsible; no invented data | Implemented / verified | `ContextPanel.vue`; backend `sources_event`; `grounded` flag |
+| UI-07 | Session create + delete + new conversation; in-memory only (no persistent history) | Implemented / verified (backend delete tested; unit) | `useSession.newSession/deleteCurrentSession`; `DELETE /sessions/{id}` |
+| UI-08 | Design system tokens; reusable components; no duplicated styles; no fake controls | Implemented | Tailwind v4 `@theme`; `IconRail`/`ContextPanel`; `code-block` styles |
+| P5-01 | Markdown headings/para/bold/italic/lists/tables/blockquote/inline/fenced; sanitized; no raw HTML | Verified | unchanged `markdown.ts`; `markdownContent.spec` |
+| P5-02 | Syntax highlighting incl. C++/Python/JS/TS/Java/**C#**/SQL/HTML/CSS/Bash/JSON/YAML; language label; horizontal scroll; no layout break | Verified (render) | added `csharp`; existing `.hljs`; copy label separate from code |
+| P5-03 | Copy code: exact code, success/failure feedback, no labels/line numbers, multiline; injected post-sanitization; no fake button | Verified | `MarkdownContent` + `navigator.clipboard`; `markdownContent.spec`; `DOMPurify FORBID button` + injected after sanitize |
+| P5-04 | Streaming preserved; protocol + additive events; no dup; state reset; failed≠WS-error; subsequent success; no excessive autoscroll regression | Verified | `chatSocket`; existing + new tests |
+| P5-05 | Generation vs connection states separated (waiting/generating/completed/failed/retrying) | Verified | per-message `MessageStatus`; `retryingId`; WS separate |
+| P5-06 | Contextual error UX; exact messages; no raw tracebacks/secrets; retry where safe | Verified | `GENERIC_*`,`RATE_LIMIT_MESSAGE`,typed; `MessageItem` retry |
+| P5-07 | Retry verified (original retained; no dup session/user/assistant; previous successful unchanged; disabled during generation; progress; retry-failure same message; can send another) | Verified | `retryMessage`; backend `retry`; tests |
+| P5-08/P5-09 | RAG source presentation; no invented sources; not-grounded when none; retrieved vs general knowledge; no keyword filtering; programming-only retained | Verified | additive `sources`; `grounded`; `UNTRUSTED`; system prompt; tests + live |
+| P5-10 | Programming-only incl. code-gen/debug/algorithms/system-design; polite decline general/weather/casual; prompt-level not adversarial-secure | Verified (live Groq) | system prompt; real smoke |
+
+No RAG/architecture/retrieval changes; no new dependencies; no fake features; backend API + WS contracts preserved (**additive** `/status.model`, `sources` event, `ChatMessageIn.retry`, `LLMNetworkError`, retry).

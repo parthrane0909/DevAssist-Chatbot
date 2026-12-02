@@ -9,9 +9,14 @@ class ChatMessageIn(BaseModel):
     """Inbound WebSocket payload — the documented original format:
 
     ``{"message": "How do I fix this bug?"}``
+
+    ``retry`` (additive, optional): when true the original user message is not
+    re-recorded in session history; only a fresh assistant reply is added.
+    WebSocket event shapes are unchanged.
     """
 
     message: str = Field(min_length=1, max_length=4000)
+    retry: bool = False
 
     @field_validator("message")
     @classmethod

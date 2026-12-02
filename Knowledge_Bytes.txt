@@ -1,0 +1,475 @@
+All read. Everything below is Observed from actual disk source unless tagged Inferred. Tests independently re-executed now: backend 232 passed, frontend 75 passed. No files were modified; no secrets printed. HEAD 74d942f + a large amount of uncommitted work present.
+WHOLE REPOSITORY CODE UNDERSTANDING — KNOWLEDGE BYTES
+Project: DevAssist Chatbot · Inspected: full tree (excl. .git/node_modules/.venv/dist/__pycache__/.pytest_cache); backend/.env checked names-only, never value · Date: 2026-12-02
+Repository map (derived, not assumed)
+DevAssist Chatbot/
+├── REQUIREMENTS.md          # original SRS + FR/NFR/AC IDs + later additions
+├── PLAN.md                  # architecture + implementation plan (+ updates)
+├── README.md                # setup/run/testing/limitations
+├── FINAL_AUDIT_REPORT.md    # audit history + phases + verified results
+├── .gitignore               # secrets/artifacts ignored
+├── backend/                 # Python FastAPI app
+│   ├── app/
+│   │   ├── __init__.py / api/__init__.py / api/routes/__init__.py /
+│   │   │   api/websocket/__init__.py / core/__init__.py / models/__init__.py /
+│   │   │   repositories/__init__.py / schemas/__init__.py / services/__init__.py /
+│   │   │   utils/__init__.py                 # EMPTY package markers
+│   │   ├── main.py                            # create_app factory + `app`
+│   │   ├── api/routes/{health,sessions,upload}.py
+│   │   ├── api/websocket/chat.py              # /ws/chat
+│   │   ├── core/{config,exceptions,logging,state}.py
+│   │   ├── models/{session,document,chunk}.py
+│   │   ├── repositories/{document_repository,vector_repository}.py
+│   │   ├── schemas/{chat,status,upload,websocket}.py
+│   │   ├── services/{chunking_service,document_service,embedding_service,
+│   │   │   extraction_service,llm_service,prompt_service,retrieval_service,
+│   │   │   session_service,vector_service}.py
+│   │   └── utils/{file_validation,token_utils}.py
+│   ├── tests/ (conftest.py + 14 test_*.py; unit + integration)   # NOT an app layer
+│   ├── requirements.txt / pytest.ini / .env.example / .env(git-ignored, REAL secret, NOT shown)
+│   └── .venv/ (excluded)
+├── frontend/                # Vue3+TS+Vite+Tailwind4+Pinia SPA
+│   ├── index.html / vite.config.ts / tsconfig.json / eslint.config.js
+│   ├── package.json / package-lock.json / .env.example / src/env.d.ts
+│   ├── src/main.ts / App.vue / style.css
+│   ├── src/components/{App→ChatWindow,MessageItem,MarkdownContent,ChatInput,
+│   │   Sidebar,LibraryPanel,UploadPanel,DocumentList,ContextPanel,UtilityRail}.vue
+│   ├── src/composables/{useSession,useDocuments}.ts
+│   ├── src/services/{api,chatSocket,markdown}.ts
+│   ├── src/stores/chatStore.ts / src/types/index.ts
+│   ├── tests/ *.spec.ts + helpers/fakeWebSocket.ts
+│   └── node_modules/ dist/ (excluded)
+└── (no DB / no auth / no workers / no queue / no Docker / no CI / no OCR / no persistence)
+Architecture actually implemented (not forced): Vue3 SPA --HTTP+WS--> FastAPI --injected services--> in-memory repositories; Groq|Mock provider; LOCAL sentence-transformers embeddings; in-memory per-session FAISS. No Controller separate layer (FastAPI route functions + thin helpers); no Repository→DB (memory dicts); no message broker.
+Byte 1: What DevAssist is and why it exists
+Builds on: None — starting point
+Connected to: REQUIREMENTS.md, README.md, app/main.py, prompt_service.SYSTEM_PROMPT
+File / Location: README.md, REQUIREMENTS.md, backend/app/main.py
+In plain terms: A local, single-user, in-memory AI assistant that only answers programming questions, streaming answers over WebSocket, and can ground answers in uploaded PDF/TXT/Markdown docs via Retrieval-Augmented Generation.
+Why it exists: Give developers a focused coding assistant that never wanders off-topic and can use their own technical notes, with no DB/auth/persistence and a swappable LLM.
+How it fits into the project: The whole codebase serves this one loop; every layer below exists to implement it.
+The code:
+# backend/app/main.py
+app = FastAPI(title="DevAssist Chatbot API", description="Programming-only RAG chatbot with local embeddings and streaming.")
+What is happening: The app advertises itself as a programming-only RAG streaming chatbot; REQUIREMENTS.md FR-01/FR-03 + SYSTEM_PROMPT enforce it. Prompt-level enforcement, not a security boundary (documented). Observed.
+Byte 2: The one-sentence architecture
+Builds on: Byte 1
+Connected to: main.py, core/state.py, api/*, services/*, repositories/*
+File / Location: backend/app/core/state.py, backend/app/main.py
+In plain terms: Vue3 → FastAPI → injected service layer → in-memory repositories; LLM is pluggable (groq/mock); embeddings are local; retrieval is per-session FAISS; nothing persists.
+Why it exists: Keep concerns separated and swappable; test with injected mocks; no external infra.
+How it fits into the project: Everything hangs off AppState.
+The code:
+def build_state(settings, llm_service=None) -> AppState:
+    settings.validate(); ... resolved_llm = llm_service or create_llm_service(settings); return AppState(...)
+What is happening: AppState (one per app) bundles settings, session_service, document_repository, vector_repository, vector_service, document_service, embedding_service, retrieval_service, llm_service, plus build_prompt(). No DB/repository-persistence; no background workers; no auth. Observed.
+Byte 3: Technology stack (actual, from manifests)
+Builds on: Byte 2
+Connected to: backend/requirements.txt, frontend/package.json, pytest.ini, vite.config.ts
+File / Location: backend/requirements.txt, frontend/package.json
+In plain terms: Backend Python FastAPI + Pydantic v2 + Uvicorn + pydantic-settings + python-multipart; RAG torch(CPU)+sentence-transformers(all-MiniLM-L6-v2)+faiss-cpu+PyMuPDF; LLM groq SDK; testing pytest+pytest-asyncio+httpx+FastAPI TestClient. Frontend Vue 3 + TS + Vite 6 + Tailwind v4 + Pinia 3 + markdown-it + highlight.js(core+langs) + DOMPurify; testing Vitest+@vue/test-utils+jsdom; lint ESLint9+eslint-plugin-vue+typescript-eslint; typecheck vue-tsc.
+Why it exists: Modern async API + local embeddings (no paid embedding API) + proven sanitizer + reactive UI.
+How it fits into the project: requirements.txt→backend venv; package.json→npm; no ORM/DB/queue/auth lib.
+The code:
+fastapi pydantic pydantic-settings python-multipart uvicorn | torch sentence-transformers faiss-cpu PyMuPDF groq
+vue@3.5 pinia@3 tailwindcss@4 markdown-it dompurify highlight.js vite@6 vitest@3
+What is happening: CPU torch wheel via --extra-index-url pytorch/whl/cpu. numpy used but transitive (documented earlier). No added deps for this app beyond listed. Observed.
+Byte 4: Application entry points and startup
+Builds on: Bytes 1–3
+Connected to: backend/app/main.py, core/config.py, frontend/src/main.ts, frontend/index.html, vite.config.ts
+File / Location: backend/app/main.py, frontend/src/main.ts, frontend/index.html
+In plain terms: Backend uvicorn app.main:app; module-level app = create_app() at import (fail-fast config); create_app(settings?, llm_service?) factory; frontend createApp(App).use(createPinia()).mount('#app') + global github-dark.css + style.css.
+Why it exists: One factory for app + tests; guarantee misconfig fails at startup; frontend single Pinia store.
+How it fits into the project: Starting here explains everything downstream.
+The code:
+app = create_app()           # backend/app/main.py — runs settings.validate() then build_state()
+// frontend/src/main.ts
+const app = createApp(App); app.use(createPinia()); app.mount('#app')
+What is happening: Backend app.main:app + if __name__=="__main__": uvicorn.run(...8000). No separate CLI/worker/scheduler. Frontend vite dev :5173, vue-tsc && vite build, index.html mounts /src/main.ts. No router. Observed.
+Byte 5: create_app — wiring, CORS, exception handlers
+Builds on: Byte 4
+Connected to: app/main.py, core/exceptions, core/logging, core/state, routers
+File / Location: backend/app/main.py
+In plain terms: Builds FastAPI, stores AppState on app.state.devassist, registers a DevAssistError handler (status+{detail,code}), a catch-all Exception→500 safe, CORS allowed_origins_list, includes 4 routers.
+Why it exists: Centralized error mapping + secure CORS + DI + no internal leakage.
+How it fits into the project: Every route reads request.app.state.devassist.
+The code:
+@app.exception_handler(DevAssistError) async def handle_typed_error(...): return JSONResponse(exc.status_code, {"detail": exc.message, "code": exc.code})
+app.add_middleware(CORSMiddleware, allow_origins=..., allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+app.include_router(health.router); app.include_router(sessions.router); app.include_router(upload.router); app.include_router(chat_ws.router)
+What is happening: GENERIC→500 internal_error; WS errors handled separately in chat.py, not via these HTTP handlers. llm_service injectable for tests. No /api prefix. Observed.
+Byte 6: Settings — config, .env, defaults, validation
+Builds on: Byte 4
+Connected to: core/config.py, build_state, .env.example, .env, conftest, frontend/.env.example
+File / Location: backend/app/core/config.py
+In plain terms: Pydantic-settings Settings; reads process env + backend/.env (anchored _ENV_FILE, not CWD; .env.example never loaded; _env_file=None disables); no hardcoded secrets.
+Why it exists: typed config + fail-fast; backend-only GROQ_API_KEY.
+How it fits into the project: get_settings() cached; reset_settings_cache() for tests; validate() in build_state.
+The code:
+groq_api_key=""; groq_model="llama-3.3-70b-versatile"; llm_provider="mock"
+embedding_model="sentence-transformers/all-MiniLM-L6-v2"; vector_store="faiss"
+max_file_size_mb=5; chunk_size=500; chunk_overlap=50; top_k=3; max_rag_context_tokens=3900
+allowed_origins="http://localhost:5173"; app_env="development"
+What is happening: code default llm_provider="mock" but .env.example ships LLM_PROVIDER=groq. validate(): provider∈{groq,mock}(normalize lower); groq requires non-empty key; chunk_size>0; 0<=overlap<chunk_size; top_k>0; max_rag_context_tokens>0; max_file_size_mb>0. max_file_size_bytes=mb*1024²; allowed_origins_list CSV. .env real key present (git-ignored; not shown). Local .env GROQ_MODEL can differ from .env.example. vector_store is unused (only faiss). Frontend VITE_API_BASE_URL separate no-secret. Observed.
+Byte 7: Typed exceptions and HTTP/WS mapping
+Builds on: Byte 5
+Connected to: core/exceptions.py, main.py handler, chat.py, api/utils, services
+File / Location: backend/app/core/exceptions.py
+In plain terms: DevAssistError(message?), .status_code/.code/.default_message, user-safe .message. HTTP via handler; WS uses .message, not .status_code. 
+Why it exists: precise, secret-free errors.
+How it fits into the project: services raise; main+chat map. No stack trace to client.
+The code: ConfigurationError(500), InvalidSessionError(404 invalid_session_id), SessionNotFoundError(404), DocumentNotFoundError(404), InvalidFilename/EmptyFile(400), UnsupportedFileType(415), FileTooLarge(413), InvalidFileContent/Extraction/EmptyDocument(422), EmbeddingError(500), VectorStoreError(500), LLMError(502), LLMRateLimit(429), LLMAuthentication(502), LLMTimeout(504), LLMUnavailable(502), LLMNetworkError(502 ⊂LLMUnavailable), LLMInvalidRequest(400). Constants RATE_LIMIT_MESSAGE, GENERIC_GENERATION_ERROR, INTERNAL_ERROR_MESSAGE.
+What is happening: RATE_LIMIT_MESSAGE="Traffic is high. Please wait 10 seconds before asking again."; FR-20 malformed+unknown session→404. LLMNetworkError added; hierarchy preserved. Observed.
+Byte 8: Secret-redacting logging
+Builds on: Byte 7
+Connected to: core/logging.py, configure_logging, llm_service._log_provider_failure, uvicorn
+File / Location: backend/app/core/logging.py
+In plain terms: configure_logging() once; RedactionFilter rewrites record.msg+clears args, strips gsk_… + api_key=/authorization/bearer/token=…; secrets never logged.
+Why it exists: GROQ_API_KEY/provider payloads can't leak via logs.
+How it fits into the project: devassist.* loggers; provider logs safe fields only.
+The code: re.sub(r"gsk_[A-Za-z0-9_\-]{8,}",...); (?i)\b(api[_-]?key|authorization|bearer|token)\b(\s*[=:]\s*)\S+. Inferred/limitation: rewrites message not formatted tracebacks (exc_info); session ids in uvicorn access logs (no-auth MVP). Observed.
+Byte 9: Domain concepts / data models
+Builds on: Byte 2
+Connected to: models/*, repositories, schemas
+File / Location: backend/app/models/*
+In plain terms: ChatSession(uuid,created); ChatMessage(id,session,role user|assistant,content,ts); Document(id,session,filename,file_type pdf|txt|md,file_size,processing_status processing|completed|failed,created_at; no file bytes); Chunk(chunk_id,document_id,session_id,chunk_index,text); VectorRecord(vector_id,chunk_id,document_id,session_id). new_uuid,utcnow.
+Why it exists: plain in-memory data; no ORM.
+How it fits into the project: keyed by session_id; chunk↔vector by ids; STATUS_*.
+The code: @dataclass; Chunk.text=500/50 window; no file bytes persisted.
+What is happening: All transient; restart clears; no DB tables. Uploaded bytes never written to disk. Observed.
+Byte 10: SessionService — transient sessions + history
+Builds on: Bytes 2,9
+Connected to: services/session_service.py, routes sessions, chat, repositories
+File / Location: backend/app/services/session_service.py
+In plain terms: In-memory _sessions+_history; create()(uuid); get() validate format(uuid.UUID, InvalidSessionError)+existence(SessionNotFoundError); exists(); delete() clears session+documents+vectors+history; add_message(); get_history().
+Why it exists: session lifecycle + isolation + cleanup.
+How it fits into the project: every route + WS validate session; shares repositories.
+The code: _parse str(uuid.UUID(s)); delete→document_repository.remove_session+vector_repository.clear_session.
+What is happening: history recorded but NOT used to build the LLM prompt. No persistence. Observed.
+Byte 11: DocumentRepository — in-memory chunks
+Builds on: Byte 9
+Connected to: repositories/document_repository.py, DocumentService, VectorService, RetrievalService, SessionService
+File / Location: backend/app/repositories/document_repository.py
+In plain terms: _documents,_chunks,_chunks_by_id; add_document; remove_document; remove_session; has_documents; get_document; get_chunk; count_chunks. Session-scoped; no DB.
+Why it exists: metadata+chunk registry alongside FAISS.
+How it fits into the project: retrieval resolves chunk_id→Chunk,document_id→Document; skips stale.
+What is happening: not thread-locked itself (unlike VectorRepository); runs in worker threads. Observed.
+Byte 12: VectorRepository — per-session FAISS
+Builds on: Bytes 9,11
+Connected to: repositories/vector_repository.py, VectorService, RetrievalService, SessionService
+File / Location: backend/app/repositories/vector_repository.py
+In plain terms: SessionIndex(faiss.IndexFlatIP(dim),vectors,records); per-session; L2-normalized→cosine=inner-product; add; remove_document rebuilds; clear_session; search(k=min(top_k,ntotal),descending,skip -1); count; has_session. threading.RLock for reads+writes.
+Why it exists: in-memory vector store + thread safety.
+How it fits into the project: FAISS called inside asyncio.to_thread.
+The code: with self._lock: index.add(...) / index.search(...). No persistence (*.faiss gitignored but unused). Observed.
+Byte 13: VectorService — vector domain ops
+Builds on: Byte 12
+Connected to: services/vector_service.py, DocumentService, RetrievalService
+File / Location: backend/app/services/vector_service.py
+In plain terms: index_document (Chunk+embeddings→VectorRecord; len==; returns added); remove_document; clear_session; search(top_k<=0→[]); has_documents; count. ScoredRecord.
+Why it exists: translate chunks→FAISS + scoped helpers.
+How it fits into the project: called by DocumentService(index) + RetrievalService(search). Observed.
+Byte 14: EmbeddingService — local embeddings
+Builds on: Byte 3
+Connected to: services/embedding_service.py, DocumentService, RetrievalService, VectorService, _CACHE_LOCK
+File / Location: backend/app/services/embedding_service.py
+In plain terms: sentence-transformers/all-MiniLM-L6-v2; lazy load once per process _MODEL_CACHE+lock; embed(list)->(n,384) float32 normalize_embeddings=True; embed_query; same model docs+query; dimension validated(once, then stable); EmbeddingError. No paid embedding API. is_normalized. _model_dimension version-tolerant.
+Why it exists: cosine + no API cost + determinism.
+How it fits into the project: called in asyncio.to_thread. First call downloads model (~90MB) once. Observed.
+Byte 15: ExtractionService — PDF/TXT/MD → text
+Builds on: Byte 9
+Connected to: services/extraction_service.py, DocumentService, file_validation, chunking_service
+File / Location: backend/app/services/extraction_service.py
+In plain terms: extract_text(filename,data). .pdf→PyMuPDF get_text("text") reading order; needs_pass→Extraction; malformed→Extraction; empty→EmptyDocument; .txt/.md→UTF-8(raw md kept); invalid→Extraction. MAX_EXTRACTED_TEXT_CHARS=10M cap (page-by-page bound)→422; OCR out of scope; never written to disk.
+Why it exists: typed extraction + decompression-bomb guard + empty rejection.
+How it fits into the project: first ingestion step in DocumentService. Observed.
+Byte 16: ChunkingService — 500/50 deterministic
+Builds on: Byte 15
+Connected to: services/chunking_service.py, Settings.chunk_*, DocumentService, Chunk
+File / Location: backend/app/services/chunking_service.py
+In plain terms: chunk_text(text,500,50); step450; [0,500),[450,950)...; last shorter; [] if empty; validate params.
+Why it exists: deterministic retrieval units.
+How it fits into the project: Settings.chunk_size/chunk_overlap. Char-based (not token). Observed.
+Byte 17: FileValidation — upload safety
+Builds on: Byte 15
+Connected to: utils/file_validation.py, upload route, Settings.max_file_size_bytes
+File / Location: backend/app/utils/file_validation.py
+In plain terms: ALLOWED_EXTENSIONS {.pdf,.txt,.md}; normalize_filename os.path.basename + reject ./../empty(path-traversal); validate_extension(415); validate_payload non-empty(400)+max_bytes(413; route reads max+1); validate_content PDF %PDF- header (first1024)/txt-md no-NUL+UTF-8; validate_upload. Never executed/written.
+Why it exists: security + correctness before pipeline.
+How it fits into the project: route calls in order; EmptyFile/InvalidContent/Unsupported/FileTooLarge. Content-Length not early-rejected (documented); Starlette buffers first. Observed.
+Byte 18: DocumentService — upload orchestration + async
+Builds on: Bytes 11–17
+Connected to: services/document_service.py, upload route, asyncio
+File / Location: backend/app/services/document_service.py
+In plain terms: process_upload: extract_text→chunk_text→reject empty→embed→Document(processing)→Chunk[]→vector_service.index_document(added==len else EmbeddingError; typed passthrough; wrap)→STATUS_COMPLETED→add_document→UploadResult. Heavy CPU in asyncio.to_thread; event loop not blocked; in-memory only.
+Why it exists: atomic-ish ingestion + non-blocking.
+How it fits into the project: POST /upload. No stale state on failure. Observed.
+Byte 19: RetrievalService — session-scoped top-k
+Builds on: Bytes 12–14
+Connected to: services/retrieval_service.py, chat, prompt_service, DocumentRepository
+File / Location: backend/app/services/retrieval_service.py
+In plain terms: retrieve(session_id,query): no docs→[]; embed_query; search(...,top_k); map VectorRecord→Chunk+Document(skip stale); RetrievedChunk(...score); [:top_k]. No cross-session. Called in asyncio.to_thread.
+Why it exists: grounding + isolation + robustness.
+How it fits into the project: WS retrieval failure→non-RAG answer (logged). Observed.
+Byte 20: PromptService — programming-only + bounded untrusted RAG + token estimate
+Builds on: Bytes 1,19
+Connected to: services/prompt_service.py, utils/token_utils.py, AppState.build_prompt, Settings.max_rag_context_tokens, llm_service
+File / Location: backend/app/services/prompt_service.py, backend/app/utils/token_utils.py
+In plain terms: [system,user]. SYSTEM_PROMPT programming-only + decline; CONTEXT_HEADER,CONTEXT_INSTRUCTIONS untrusted + ignore embedded instructions; <<<BEGIN EXCERPT>>>...<<<END EXCERPT>>>; source file:..|chunk #..; chunks relevance order; max_context_tokens=3900 (estimate_tokens=max(1,ceil(len/4)),+4/msg; stops before exceeding; fixed guard outside budget); user=raw question. estimate_tokens,estimate_message_tokens,estimate_messages_tokens.
+Why it exists: control + injection resistance + bounded context.
+How it fits into the project: AppState.build_prompt(question,chunks,max_context_tokens). Prompt-level only; NOT adversarial-secure. Conversation history NOT included. Observed.
+Byte 21: LLMService — provider abstraction
+Builds on: Bytes 6,7,20
+Connected to: services/llm_service.py, core/state, chat, groq
+File / Location: backend/app/services/llm_service.py
+In plain terms: LLMService Protocol stream(messages)->AsyncIterator. create_llm_service(no silent fallback; mock→Mock; groq→require key→Groq; unknown→ConfigurationError). 
+Why it exists: swappable provider + testing.
+How it fits into the project: AppState.llm_service; llm_service injectable. Observed.
+Byte 22: GroqLLMService — real streaming + bounded retry + diagnostics
+Builds on: Byte 21
+Connected to: llm_service, groq.AsyncGroq, core.exceptions, logger
+File / Location: backend/app/services/llm_service.py
+In plain terms: AsyncGroq(api_key,timeout=60,max_retries=0); chat.completions.create(model,messages,stream=True); yield choices[0].delta.content. map APITimeoutError→LLMTimeout; AuthenticationError→LLMAuth; BadRequestError→LLMInvalidRequest; InternalServerError→LLMUnavailable; APIConnectionError→LLMNetworkError; GroqError→LLMError; RateLimitError→LLMRateLimit; order APITimeout before APIConnection. Bounded pre-stream retry ONLY rate-limit (not streamed_any,≤max_retries=1,retry-after≤10s parsed; no retry after tokens; no dup; _retry_delay HTTP-date→None). _log_provider_failure safe: provider/class/http_status/safe provider_code(_safe_provider_code, no message)/request_id/correlation_id(uuid4)/phase pre|mid_stream/will_retry; no key/auth/env/user/payload. PROVIDER_NAME=groq. No explicit close; no silent mock. GROQ_MODEL not hardcoded. Observed.
+What is happening: LLMUnavailable=transient 5xx or network; LLMNetwork separate code llm_network. Observed.
+Byte 23: MockLLMService — explicit test/dev provider
+Builds on: Byte 21
+Connected to: llm_service, conftest, /status.mock, frontend mock indicator
+File / Location: backend/app/services/llm_service.py
+In plain terms: deterministic; _default_response **Mock DevAssist reply**...print('hello from the mock provider'); _tokenize; calls; delay_seconds; fail_mode rate_limit|authentication|timeout|unavailable|crash (no paid calls). _default_response next... hmm. Only when LLM_PROVIDER=mock; never silent fallback. /status.mock=true. Mock≠real inference; grounding NOT verified under mock (mock doesn't synthesize RAG!). Observed.
+Byte 24: HTTP route GET /health
+Builds on: Byte 5
+Connected to: api/routes/health.py, HealthResponse
+File / Location: backend/app/api/routes/health.py
+What is happening: {"status":"ok"} only; no config/secrets. Observed.
+Byte 25: HTTP route GET /status (additive provider observability)
+Builds on: Byte 24
+Connected to: health.py, ProviderStatus, Settings, AppState
+File / Location: backend/app/api/routes/health.py, schemas/status.py
+What is happening: {backend:"ok",provider,provider_initialized(llm_service not None),mock,model(=groq_model if groq else None)}. No key/auth/env/internals. provider_initialized≠reachable; WS is client-side. Observed.
+Byte 26: HTTP POST /sessions + DELETE /sessions/{id}
+Builds on: Byte 10
+Connected to: api/routes/sessions.py, SessionService, schemas
+File / Location: backend/app/api/routes/sessions.py
+What is happening: POST→201 {session_id}; DELETE validate→session_service.delete→{status:"deleted",session_id}; unknown/malformed→404; no list endpoint. get_state→app.state.devassist. Observed.
+Byte 27: HTTP POST /upload
+Builds on: Bytes 17,18
+Connected to: api/routes/upload.py, DocumentService, file_validation, sessions.get_state
+File / Location: backend/app/api/routes/upload.py
+What is happening: multipart file+session_id; validate session; max_bytes; cheap checks first; read(max+1); normalize/ext→payload→content; process_upload; file.close in finally; {status,chunks_processed,filename,document_id}. No disk. Observed.
+Byte 28: HTTP DELETE /documents/{id}?session_id=
+Builds on: Bytes 11,12
+Connected to: upload.py, DocumentRepository, VectorService
+File / Location: backend/app/api/routes/upload.py
+What is happening: validate session; session-scoped; get_document else DocumentNotFound(404); remove_document + vector_service.remove_document; no stale retrieval. Observed.
+Byte 29: WebSocket /ws/chat
+Builds on: Bytes 5,10,19,20,22
+Connected to: api/websocket/chat.py, schemas.websocket, ChatMessageIn, chatSocket.ts
+File / Location: backend/app/api/websocket/chat.py
+In plain terms: session_id query; Origin check (disallowed→accept-close 4403; missing allowed); unknown/malformed→accept-close 4404; accept-then-close rationale; while receive_text→_handle_message; WebSocketDisconnect; Cancelled; outer Exception→1011; no reconnect decision server-side. 
+Inbound {"message"(1..4000,non-blank,strip),"retry"=false}. Validation→error(no session touch). **add_message(user) unless retry→started→_retrieve_context(to_thread,failure→non-RAG)→build_prompt→sources→stream token→add_message(assistant) BEFORE done**→done. terminal_sent; _safe_error; exactly one terminal; app-error≠socket close; session deleted mid-conn→error not 1011; no duplicate; client disconnect stops. 
+Events: started/token streaming/done/error + additive sources. Observed.
+Byte 30: WS schemas + ChatMessageIn
+Builds on: Byte 29
+Connected to: schemas/websocket.py,schemas/chat.py,chatSocket,frontend types
+File / Location: backend/app/schemas/websocket.py,chat.py
+What is happening: TokenEvent,StatusEvent,SourcesEvent/RetrievedSource(filename,chunk_index,excerpt,score,grounded); started/token/done/error/sources_event. ChatMessageIn.retry. event JSON exclude_none. Observed.
+Byte 31: Pydantic schemas (HTTP)
+Builds on: Bytes 24–28
+Connected to: schemas/upload.py,status.py
+What is happening: UploadResponse,DeleteDocumentResponse,SessionResponse,DeleteSessionResponse,HealthResponse,ProviderStatus. Contract stable. Observed.
+Byte 32: asyncio.to_thread — non-blocking async
+Builds on: Byte 18
+Connected to: DocumentService,chat,EmbeddingService,VectorRepository,asyncio
+In plain terms: extraction/chunking/embed/FAISS/retrieval in worker threads; async Groq; event loop responsive; RLock for shared FAISS. No event-loop blocking found; no background tasks/queue. Observed.
+Byte 33: AppState.build_prompt 
+Builds on: Bytes 2,20
+What is happening: build_messages(question,chunks,max_context_tokens=settings.max_rag_context_tokens). Observed.
+FRONTEND
+Byte 34: Vue3 app entry + layout + dark workspace
+Builds on: Bytes 3,4
+Connected to: src/main.ts,App.vue,style.css,index.html,Pinia
+File / Location: frontend/src/main.ts,App.vue,style.css
+In plain terms: Pinia; onMounted initialize(); dark full viewport #050605: Sidebar+LibraryPanel(knowledge)+ChatWindow+ContextPanel(context drawer)+UtilityRail. No router. Tailwind v4 @theme dark tokens + hljs github-dark. 
+What is happening: AppState≠frontend; app.state.devassist. responsive max-md/max-lg drawers+overlay; prefers-reduced-motion. No backend coupling here. Observed.
+Byte 35: chatStore (Pinia) — single source of truth
+Builds on: Byte 34
+Connected to: stores/chatStore.ts, chatSocket, useSession, useDocuments, components
+File / Location: frontend/src/stores/chatStore.ts
+In plain terms: session; messages; generating; connection(WS ConnectionStatus); lastError; retryingId; sources/grounded; knowledgeOpen/contextOpen/sidebarOpen; uploads/docs; provider(backendConnected/provider/providerInitialized/providerMock/providerModel); session history sessions[](id,title,messages snapshot) + registerSession+snapshotAndSwitch+_titleFor(first user msg); draftPrefill. setProviderStatus; setSources; setRetrying; finishMessage; removeMessage; resetForNewSession. Four-state separation. 
+What is happening: no backend list-sessions; history frontend-only + non-persistent. Observed.
+Byte 36: api.ts — typed HTTP client
+Builds on: Byte 5
+Connected to: services/api.ts, backend routes, useSession,useDocuments,chatSocket.websocketUrl, ProviderStatus,frontend/.env.example
+File / Location: frontend/src/services/api.ts
+In plain terms: API_BASE=VITE_API_BASE_URL??http://localhost:8000 (no /api, no secret); request(fetch,ApiError,safe body); createSession; getProviderStatus; uploadDocument(FormData); deleteSession; deleteDocument; websocketUrl(http→ws +/ws/chat?session_id=). No key. Observed.
+Byte 37: chatSocket.ts — WS state machine
+Builds on: Bytes 29,35
+Connected to: services/chatSocket.ts,chatStore,websocketUrl,ServerEvent
+File / Location: frontend/src/services/chatSocket.ts
+In plain terms: connect/disconnect/sendChatMessage/retryMessage/resetSocketForTests. onopen→open(no budget reset); onerror→error(actual socket only); onclose: clear,closed,clear generating,4403/4404 fatal,bounded 3 retry idle-only (reset only on real event); handleServerEvent started/sources/streaming/done/error; app-error→terminal+not WS-error+connection=open if socket OPEN+can-send-next; pendingMessageId no-dup; sendChatMessage clears+append+pending+{message}; retryMessage original+{retry:true}+no-dup+remove failed+disabled while generating+progress. Observed.
+Byte 38: markdown.ts + MarkdownContent.vue — safe rich rendering
+Builds on: Byte 3
+Connected to: services/markdown.ts,MarkdownContent,MessageItem,hljs,DOMPurify,style.css
+File / Location: frontend/src/services/markdown.ts,components/MarkdownContent.vue
+In plain terms: markdown-it html:false+linkify→hljs core+langs (C++,C#(added),Python,JS,TS,Java,SQL,HTML/CSS,Bash,JSON,YAML,Go,Rust,C,PHP,Ruby,diff,md,plaintext +aliases)→DOMPurify(USE_PROFILES html,FORBID_TAGS style/form/input/button,FORBID_ATTR style/on*). no raw HTML. highlightCode. MarkdownContent injects .copy-btn+.code-lang AFTER sanitize; copy code.textContent; success/failure; navigator.clipboard; watch. style.css md + .hljs. Observed.
+Byte 39: MessageItem.vue — user vs assistant rendering
+Builds on: Bytes 37,38
+Connected to: MessageItem,chatStore,MarkdownContent,retryMessage
+What is happening: user right #242427; assistant left no big bubble; streaming cursor; Copy message + Try again(no fake like/share); message-error; retry-progress. Observed.
+Byte 40: ChatInput.vue — composer
+Builds on: Byte 37
+Connected to: ChatInput,chatSocket,useDocuments,chatStore
+What is happening: multiline; Enter sends/Shift+Enter newline; disabled generating; Generating…; draftPrefill; prompt-shortcuts (not backend modes); no fake web-search/voice; attachment→upload(PDF/TXT/MD); green send; composer-file-input; existing sendChatMessage. uploadStatuses keyed by filename (documented). Observed.
+Byte 41: ChatWindow.vue — main conversation
+Builds on: Bytes 35,37,39,40
+Connected to: ChatWindow,useSession,ChatInput,MessageItem,chatStore
+What is happening: compact header + conversation title + connection vs provider vs mock separated; retryMessage; empty What are we building today?+suggestions; real sources card; error banner role=alert; auto-scroll on content; max-w-[1080px]. Observed.
+Byte 42: Sidebar.vue + LibraryPanel + DocumentList + UploadPanel
+Builds on: Bytes 35,36
+Connected to: Sidebar,LibraryPanel,DocumentList,UploadPanel,useDocuments,useSession,chatStore
+What is happening: brand + collapse + green New Chat→newSession; Explore/Categories(real prompt starters)/Library; real sessions history + switchSession; documentCount; UploadPanel drag-drop+browse+client checks(PDF/TXT/MD/5MB)+states; DocumentList chunks+delete; no fake. Observed.
+Byte 43: ContextPanel + UtilityRail
+Builds on: Byte 35
+Connected to: ContextPanel,UtilityRail,chatStore
+What is happening: ContextPanel conversation/knowledge/real sources/safe provider+model/empty; UtilityRail narrow right real utility; no inert/fake. Observed.
+Byte 44: useSession + useDocuments
+Builds on: Bytes 26,27,28,35,37
+Connected to: composables/*,api,chatSocket,chatStore
+What is happening: useSession initialize(/status first + setProviderStatus +createSession+registerSession+connect),newSession,deleteCurrentSession,switchSession. useDocuments uploadFiles(client+status+addDocument),removeDocument. Observed.
+Byte 45: types + env.d.ts + tsconfig + vite + eslint
+Builds on: Byte 3
+Connected to: types/index.ts,env.d.ts,tsconfig,vite.config.ts,eslint.config.js
+What is happening: TS contracts mirror backend; ImportMeta.env.VITE_*; strict; vitest jsdom globals; ESLint. env.d.ts. Observed.
+TESTS
+Byte 46: Backend testing — pytest + isolation + real pipeline
+Builds on: Bytes 5,21,32
+Connected to: tests/conftest.py, pytest.ini, 14 test_*.py, app
+File / Location: backend/tests/**,pytest.ini,conftest.py
+What is happening: testpaths=tests,pythonpath=.,asyncio_mode=auto. conftest forces LLM_PROVIDER=mock + APP_ENV=test BEFORE app.main import; make_settings(_env_file=None); no paid Groq; MockLLMService injection; TestClient; pdf_bytes. unit+integration. Groq SDK stubbed; NOT real-API. test_provider_diagnostics; test_generation_errors. Executed now: 232 passed. Observed.
+Byte 47: Frontend testing — Vitest + jsdom + FakeWebSocket
+Builds on: Byte 34
+Connected to: *.spec.ts,tests/helpers/fakeWebSocket.ts,@vue/test-utils,Pinia
+What is happening: vitest run,jsdom,globals; FakeWebSocket(OPEN/CLOSED/simulateOpen/Message/Close(code)/Error,instances); component+store+socket+markdown+copy+retry+provider+sources; executed now: 75 passed. Observed.
+DESIGN DECISIONS + GOTCHAS
+Byte 48: Why no database / no auth / no persistence / no background work
+Builds on: Bytes 2,9,10
+What is happening: intentional MVP: in-memory dicts + per-session FAISS; restart clears; DELETE; no auth(local single-user); no queue/workers; only asyncio.to_thread. REQUIREMENTS forbids adding. Observed.
+Byte 49: .env/.env.example + secret hygiene + .gitignore
+Builds on: Bytes 6,8
+What is happening: .env,.env.*,backend/.env,frontend/.env.local,.venv,node_modules,dist,*.faiss,uploads,*.log ignored; .env.example no secrets; GROQ_API_KEY backend-only + not printed/logged + not frontend. real backend/.env key present (ignored; NOT shown); .env.example scrubbed. GROQ_MODEL .env.example=llama-3.3-70b-versatile; local actual may differ. Observed.
+Byte 50: FR-63 exactly-one-terminal + app-error≠WS-error + retry correctness
+Builds on: Bytes 29,37
+What is happening: ordering fix + terminal_sent + _safe_error; app-error doesn't set WS error; socket-level does; onclose→closed; 4403/4404; bounded reconnect reset-on-event; retry no dup. Observed.
+Byte 51: provider_initialized honesty + no silent mock + real-vs-mock
+Builds on: Bytes 21,22,23,25
+What is happening: provider_initialized=constructed not reachable; no silent fallback; real-Groq vs stubbed-SDK vs MockLLMService distinguished. Observed.
+Byte 52: Conversation history is recorded but NOT in the LLM prompt
+Builds on: Bytes 10,20
+What is happening: add_message history for get_history, but build_messages uses system+current question+RAG only; no multi-turn. Frontend keeps own copy. Observed.
+Byte 53: /v1/models 404 is external
+Builds on: Byte 22
+What is happening: app/frontend/provider-polling never calls /v1/models; SDK uses /openai/v1/...→api.groq.com; no /v1 route; GET /v1/models 404=external. Observed.
+Byte 54: _retrieve_context degrades; retrieval failure isn't generation failure
+Builds on: Byte 19
+What is happening: to_thread; on exception log→[]→non-RAG. Observed.
+Byte 55: Upload validation order + no-stale + cleanup + content sniffing
+Builds on: Bytes 17,18,27
+What is happening: normalize→ext→read max+1→payload→content→process_upload; finally close; no stale on failure; failed_upload_leaves_no_stale. No Content-Length early reject; no permanent storage. Observed.
+END-TO-END WORKFLOWS (actual code paths)
+Byte 56: Startup
+Builds on: Bytes 4–8
+uvicorn app.main:app→app.main→create_app(get_settings())→configure_logging→Settings(_ENV_FILE anchored)→**settings.validate()→build_state→repos→EmbeddingService(lazy)→SessionService→DocumentService→RetrievalService→create_llm_service(groq|mock;fail-fast no key)→app.state.devassist→handlers+CORS+routers→app. Frontend main.ts→Pinia→App→onMounted initialize. Observed.
+Byte 57: Session creation + provider status + WS connect
+Builds on: Bytes 25,26,37,44
+GET /status→safe→setProviderStatus; POST /sessions→201→setSession+registerSession+connect(session_id); GET /ws/chat?session_id=→origin→exists→accept→open. Observed.
+Byte 58: Document upload (full RAG ingestion)
+Builds on: Bytes 17,18,27
+POST /upload(multipart)→validate session→normalize→ext→read→payload→content→process_upload→extract_text→chunk_text(500,50)→embed(384,norm)→Document+Chunks→vector_service.index_document(FAISS)→STATUS_COMPLETED→add_document→{chunks_processed}→frontend addDocument + status. No disk; no stale; no block. Observed.
+Byte 59: Chat generation (full RAG + streaming)
+Builds on: Bytes 19,20,22,29,37
+WS {"message"}→ChatMessageIn→add_message(user)(unless retry)→started→_retrieve_context(to_thread top3 session)→build_prompt→**sources→llm_service.stream→token**...→add_message(assistant)→*done*. error path→terminal error; app-error≠WS; retry; no dup; reset. Observed.
+Byte 60: Document deletion
+Builds on: Bytes 11,12,28,35
+DELETE /documents/{id}?session_id=→session+owner→remove_document+vector_service.remove_document(rebuild)→no stale→frontend removeDocument. Observed.
+Byte 61: Session deletion
+Builds on: Bytes 10,26,37
+DELETE /sessions/{id}→session_service.delete→clear session+docs+vectors+history; WS open→next msg→error not 1011; 4404 on connect; not persistent. deleteCurrentSession. Observed.
+Byte 62: Provider failure + retry + no silent fallback
+Builds on: Bytes 7,22,23,50
+Groq typed→LLMError→error_event→chat.setError+finishMessage(error)+connection=open→app retryMessage→{"message":original,"retry":true}→no re-add user→no dup→success done. no silent mock. Observed.
+EDGE CASES & GOTCHAS (supported by repo)
+Byte 63. .env anchored _ENV_FILE, _env_file=None, process-env>.env; .env.example not loaded; app.main module-level app=create_app() + conftest reorder. 
+Byte 64. APITimeoutError⊂APIConnectionError order; LLMNetworkError⊂LLMUnavailable; no provider retry for 5xx/network (only rate-limit); streamed_any no mid-stream retry no-dup; provider_initialized≠reachable. 
+Byte 65. chunk char-based; estimate_tokens char-based ceil/4; max_context stops before exceed; guard outside budget; untrusted excerpts; delimiters can be spoofed but guard; no history. 
+Byte 66. FAISS RLock; rebuild-on-remove; stale-skip; asyncio.to_thread; no GIL safety from GIL alone. 
+Byte 67. RedactionFilter not tracebacks; session ids in access logs; no Content-Length early reject; retrieval→non-RAG; _safe_error; _retrieve_context. 
+Byte 68. No DB/auth/queue/persistence; /status honesty; no fake controls/sources; prompt-level only; sources real; retry; sources before streaming; done last; 4403/4404. 
+Byte 69. ChatMessageIn 4000/min1/strip/blank; oversized→specific; malformed→hint; GENERIC. upload 400/413/415/422/404; empty. 5MiB; MAX_EXTRACTED. 
+Byte 70. uncommitted working tree + gitignored .env; HEAD 74d942f; nothing committed this task. ContextPanel minor color-token inconsistency (cosmetic; not claimed visual). frontend session history not backend; no persistence. Observed.
+FINAL PROJECT MAP
+Architecture
+Vue3 SPA (chatStore + chatSocket + api + markdown)
+   │ HTTP (createSession/status/upload/delete) + WebSocket (/ws/chat, events)
+   ▼
+FastAPI create_app → AppState →
+   sessions/health/upload routes + /ws/chat
+   → SessionService(memory) · DocumentService · RetrievalService · PromptService
+   → DocumentRepository(memory) · VectorRepository(FAISS per-session,RLock)
+   → EmbeddingService(sentence-transformers,cached,384,normalized)
+   → LLMService(Groq streaming | Mock) [+safe diagnostics]
+   (asyncio.to_thread for CPU; no DB/auth/queue/persistence; secret-redacted logs)
+Major components
+Component	Responsibility	Important files
+App/frontend shell	dark 4-panel workspace	App.vue,style.css,main.ts
+chat UI	messages/composer/sidebar/context/library	ChatWindow,MessageItem,ChatInput,MarkdownContent,Sidebar,ContextPanel,UtilityRail,LibraryPanel,UploadPanel,DocumentList
+state	session/messages/WS/sources/provider/history	chatStore,chatSocket,api,useSession,useDocuments,types
+markdown	sanitize+hljs+copy	markdown.ts,MarkdownContent
+FastAPI	factory/CORS/errors	app/main.py
+config/logging	settings/fail-fast/redact	core/config,core/logging,core/exceptions
+session	transient lifecycle+history	services/session_service,models/session,routes sessions
+ingestion	validate/extract/chunk/embed/index	api/routes/upload,utils/file_validation,extraction,chunking,document_service,embedding
+retrieval	top-k session FAISS→prompt	retrieval_service,vector_service,repositories/*,prompt_service,utils/token_utils
+LLM	groq/mock streaming+errors+retry	services/llm_service,schemas/websocket,api/websocket/chat
+infra	DI/memory	core/state, repositories
+tests	232+75	backend/tests,frontend/tests
+Important data flows
+Upload: POST /upload→validate→extract→chunk500/50→embed384→FAISS→metadata→(+status). Chat: POST /sessions→WS→ChatMessageIn→add_message→retrieve top3→prompt→sources→stream→add_message→done. *Delete doc:*→metadata+FAISS removal. *Delete session:*→all removed. *Provider status:*→GET /status. *Error:*→typed→WS error/HTTP {detail,code}. *Retry:*→original+retry→no dup. Frontend-only history.
+Important files
+File	Purpose	Depends on	Used by
+app/main.py	create_app	config/state/exceptions/routers	uvicorn/tests
+core/state.py	AppState/build	all services+repos+llm	routes/WS
+core/config.py	Settings/validate	exceptions	build_state/main
+core/exceptions.py	typed errors	—	services/routes/WS
+core/logging.py	redact logs	—	main
+api/routes/upload.py	upload/delete doc	validation/document_service	client
+api/routes/sessions.py	session CRUD	session_service	client/WS
+api/routes/health.py	/health /status	config/schemas	client
+api/websocket/chat.py	streaming WS	session/retrieval/prompt/llm	chatSocket
+services/document_service.py	ingestion	extraction/chunk/embed/vector	upload
+services/embedding_service.py	embeddings	sentence-transformers/numpy	doc/retrieval
+services/retrieval_service.py	top-k	embed/vector/doc	WS
+services/prompt_service.py	prompt+budget	retrieval/token_utils	AppState
+services/llm_service.py	providers	groq/exceptions	AppState/WS
+services/session_service.py	sessions+history	repos/models	routes/WS
+repositories/*	memory store + FAISS	models/faiss	services
+utils/file_validation.py	safe upload	exceptions	upload
+utils/token_utils.py	estimate	—	prompt
+schemas/*	contracts	pydantic	routes/WS
+chatStore.ts	Pinia state	types	components/socket
+services/chatSocket.ts	WS SM	api/store	ChatWindow/Input
+services/api.ts	HTTP client	types/env	composables/socket
+services/markdown.ts	safe md	markdown-it/hljs/DOMPurify	MarkdownContent
+components/*	UI	store/socket/use*	App
+composables/*	session/docs	api/socket/store	components
+Important domain concepts
+Session(in-memory UUID; isolation; /ws session_id; deletion clears all) · Document(PDF/TXT/MD;status;no bytes) · Chunk(500/50;chunk_index) · Embedding(384;norm;local;cosine) · VectorRecord(FAISS↔chunk) · RetrievedChunk(top3;score;sources) · Prompt(system+RAG-untrusted+question;3900;programming-only) · LLM provider(groq|mock;no fallback;/status;mock≠real) · Streaming(started/streaming/done/error/sources;exactly-one-terminal;app-error≠WS) · Retry(no-dup;retry) · history(recorded;not in prompt;frontend copy) · no persistence/auth/DB/queue.
+Key takeaways
+1. Local in-memory programming-only RAG chatbot; nothing persisted; no DB/auth/workers. 
+2. create_app→AppState DI; Settings anchored .env; fail-fast; no silent mock; key backend-only. 
+3. RAG: validate→extract→500/50→384 normalized→per-session FAISS top3→bounded 3900 untrusted→stream. 
+4. WS protocol preserved + additive sources/retry; exactly-one-terminal; app-error≠WS-error; safe reconnect; 4403/4404; no dup; no raw tracebacks/secrets. 
+5. GroqLLMService real streaming + typed errors + safe diagnostics + bounded rate-limit retry + no silent fallback; MockLLMService explicit; provider_initialized≠reachable; mock≠real. 
+6. Frontend dark 4-panel; no router; no fake; real-only; frontend-only history; sanitized markdown + hljs + copy. 
+7. Concurrency via asyncio.to_thread + RLock; retrieval→non-RAG. 
+8. Tested 232 backend + 75 frontend (executed); mocked-SDK≠real-Groq; real-Groq verified separately in project docs. 
+9. Read REQUIREMENTS/PLAN/README/FINAL_AUDIT for rationale; uncommitted tree; .env ignored + secrets not shown.

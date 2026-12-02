@@ -40,3 +40,28 @@ def done_event() -> dict:
 
 def error_event(message: str) -> dict:
     return StatusEvent(status="error", message=message).model_dump(exclude_none=True)
+
+
+class RetrievedSource(BaseModel):
+    """A retrieved document excerpt. User's own content; no secrets."""
+
+    filename: str
+    chunk_index: int
+    excerpt: str
+    score: float
+
+
+class SourcesEvent(BaseModel):
+    """Additive event emitted after retrieval, before streaming (no protocol break).
+
+    `grounded` = at least one source was retrieved; absence ⇒ not document-grounded.
+    """
+
+    status: str = "sources"
+    sources: list[RetrievedSource]
+    grounded: bool
+
+
+def sources_event(sources: list[dict]) -> dict:
+    parsed = [RetrievedSource(**s) for s in sources]
+    return SourcesEvent(sources=parsed, grounded=bool(parsed)).model_dump()

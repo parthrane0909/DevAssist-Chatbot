@@ -94,3 +94,25 @@ def test_restart_loses_all_data_ac16():
     assert upload(after, session_id, "notes.txt", b"hello restart", "text/plain").status_code == 404
     # And a session created before the restart cannot be re-used for chat:
     assert after.post("/sessions").json()["session_id"] != session_id
+
+
+# --- Step 4 (Phase 1.5): safe, additive provider observability --------------
+
+def test_status_reports_backend_and_provider_without_secrets(client: TestClient):
+    response = client.get("/status")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["backend"] == "ok"
+    assert body["provider"] == "mock"  # test suite forces explicit mock mode
+    assert body["provider_initialized"] is True
+    assert body["mock"] is True
+    # no secrets / env dump / internals
+    text = response.text.lower()
+    assert "gsk_" not in text and "api_key" not in text
+    assert "groq_api_key" not in text and "authorization" not in text
+
+
+def test_status_is_additive_and_does_not_change_health(client: TestClient):
+    # /health contract preserved (FR-84); /status is additive
+    assert client.get("/health").json() == {"status": "ok"}
+    assert client.get("/status").status_code == 200

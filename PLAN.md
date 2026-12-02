@@ -240,3 +240,25 @@ npm run build
 | Memory growth from stale sessions | Server-side leak | Explicit `DELETE /sessions`, `DELETE /documents`; MVP has no TTL (open question Q-02) |
 | 429 storm during live use | User-facing errors | Send disabled during generation, one bounded retry pre-stream, exact friendly message |
 | Event-loop blocking by CPU-heavy NLP | Latency | `asyncio.to_thread` around extraction/embedding/FAISS |
+
+---
+
+## Update — Phase 4 / Phase 5 / 7 (actual implementation)
+
+**Frontend layout (actual `frontend/src/components/`):** `App.vue` 4-panel = `IconRail.vue` + `Sidebar.vue`(→`UploadPanel.vue`+`DocumentList.vue`) + `ChatWindow.vue`(→`MessageItem.vue`→`MarkdownContent.vue`, `ChatInput.vue`) + `ContextPanel.vue`; `IconRail`+`ContextPanel` toggles in Pinia; no Vue Router; no unused components. (`useChatSocket.ts` reference corrected earlier → `services/chatSocket.ts`.)
+
+**Design system:** Tailwind v4 `@theme` tokens in `src/style.css`; palette `#211A2B`/`#2B2237`/`#352A43`/`#7653A5`/`#67458F`/`#E9D7F2`/`#C69BD7`/`#FFFFFF`/`#FAF9FC`/`#24212A`/`#EAE6EE`; lavender outer + dark `#211A2B` shell `rounded-20` shadow + light workspace + `#FAF9FC` context; `.md-content` light + `.hljs` dark-`#211A2B` code + `.code-block/.copy-btn/.code-lang`; responsive `max-lg:`/`lg:` + drawer; `prefers-reduced-motion`. **Layout numeric + computed-style verified via headless Chrome CDP at 1440/1280/768/390 (no-overflow, structure, colors, 20px radius); pixel/visual NOT verified** (no image input; not claimed).
+
+**State (`chatStore`):** session/messages/generating/connection(WS)/lastError/retryingId/sources/grounded/knowledgeOpen/contextOpen/uploads/docs/provider(backendConnected,provider,providerInitialized,providerMock,providerModel). Four-state separation.
+
+**RAG source display:** backend emits additive WS `sources` event `{status:"sources",sources[{filename,chunk_index,excerpt,score}],grounded}` after retrieval (no protocol break; real data; `grounded` flag); frontend `ContextPanel`. No invented sources/scores.
+
+**Provider model:** `/status` additive `model`.
+
+**Retry:** `retryMessage`; `ChatMessageIn.retry`; backend skips re-recording user on retry.
+
+**Session:** `useSession.newSession/deleteCurrentSession`; `DELETE /sessions/{id}`; reset.
+
+**Copy:** `MarkdownContent` injects `.copy-btn` into sanitized DOM; `navigator.clipboard`; success/failure; C# added.
+
+**No changes:** RAG pipeline, provider factory, Groq/model, WS base events, embeddings, retrieval config, in-memory store. No new deps.
