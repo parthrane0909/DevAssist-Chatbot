@@ -60,6 +60,7 @@ def create_app(
     app.add_middleware(
         CORSMiddleware,
         allow_origins=resolved_settings.allowed_origins_list,
+        allow_origin_regex=r"^https://[a-z0-9-]+\.trycloudflare\.com$",
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

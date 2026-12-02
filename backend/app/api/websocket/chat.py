@@ -52,7 +52,7 @@ async def chat_websocket(
     # browser always sends Origin. Rejection uses accept-then-close so the
     # reason code is observable (same rationale as 4404 below).
     origin = websocket.headers.get("origin")
-    if origin and origin not in state.settings.allowed_origins_list:
+    if origin and not state.settings.is_origin_allowed(origin):
         await websocket.accept()
         await websocket.close(code=WS_FORBIDDEN_ORIGIN_CODE, reason="Origin not allowed")
         return

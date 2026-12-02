@@ -12,6 +12,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.exceptions import ConfigurationError
 
+from urllib.parse import urlsplit
+
 MOCK_PROVIDER = "mock"
 GROQ_PROVIDER = "groq"
 VALID_PROVIDERS = (GROQ_PROVIDER, MOCK_PROVIDER)
@@ -86,6 +88,31 @@ class Settings(BaseSettings):
             raise ConfigurationError("MAX_RAG_CONTEXT_TOKENS must be a positive integer.")
         if self.max_file_size_mb <= 0:
             raise ConfigurationError("MAX_FILE_SIZE_MB must be a positive integer.")
+            
+    def is_origin_allowed(self, origin: str) -> bool:
+        # Allow explicitly configured origins.
+        if origin in self.allowed_origins_list:
+            return True
+
+        # Allow HTTPS Cloudflare Quick Tunnel subdomains.
+        try:
+            from urllib.parse import urlsplit
+
+            parsed = urlsplit(origin)
+
+            return (
+                parsed.scheme == "https"
+                and parsed.hostname is not None
+                and parsed.hostname.endswith(".trycloudflare.com")
+                and parsed.port is None
+                and parsed.path == ""
+                and parsed.query == ""
+                and parsed.fragment == ""
+                and parsed.username is None
+                and parsed.password is None
+            )
+        except ValueError:
+            return False
 
 
 _settings: Settings | None = None
@@ -103,3 +130,5 @@ def reset_settings_cache() -> None:
     """Used by tests to pick up changed environment variables."""
     global _settings
     _settings = None
+    
+
